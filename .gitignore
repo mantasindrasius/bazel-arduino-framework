@@ -1,0 +1,8 @@
+.ijwb
+.vscode
+bazel-*
+__pycache__
+.pnpn
+node_modules
+qemu
+clang
