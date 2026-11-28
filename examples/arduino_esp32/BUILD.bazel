@@ -9,7 +9,7 @@ ESP32 = [
     "@platforms//os:none",
 ]
 
-exports_files(["esp32_core.BUILD"])
+exports_files(["esp32_core.BUILD", "esp32_core.generated.BUILD"])
 
 platform(
     name = "esp32",
@@ -53,6 +53,40 @@ sh_test(
         "_Z4loopv",  # loop()
     ],
     data = [":blink_esp32"],
+)
+
+sh_test(
+    name = "generated_core_up_to_date_test",
+    srcs = ["tests/board_gen_up_to_date.sh"],
+    args = [
+        "$(location @bazel_cc_hermetic//arduino:board_gen)",
+        "$(rootpath @esp32_core//:boards.txt)",
+        "$(rootpath :esp32_core.generated.BUILD)",
+        "--board",
+        "esp32",
+        "--menu",
+        "PSRAM=disabled",
+        "--menu",
+        "PartitionScheme=default",
+        "--menu",
+        "CPUFreq=240",
+        "--menu",
+        "FlashMode=qio",
+        "--menu",
+        "FlashFreq=80",
+        "--menu",
+        "FlashSize=4M",
+        "--menu",
+        "UploadSpeed=921600",
+        "--menu",
+        "DebugLevel=none",
+    ],
+    data = [
+        "@bazel_cc_hermetic//arduino:board_gen",
+        "@esp32_core//:core_dir",
+        "@esp32_core//:boards.txt",
+        ":esp32_core.generated.BUILD",
+    ],
 )
 
 sh_test(
