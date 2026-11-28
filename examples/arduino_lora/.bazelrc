@@ -1,0 +1,8 @@
+common --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
+
+# The workspace's Go tools (board_gen, gen_esp32part, the firmware/OTA helpers) are pure
+# Go. A darwin-targeting cc toolchain (zig) makes rules_go build them with CGO external
+# linking, and zig — SDK-less, hermetic — cannot resolve the macOS system frameworks that
+# link needs (-lresolv, -framework CoreFoundation). CGO off keeps the tools on internal
+# linking everywhere; nothing here imports cgo (net runs its pure-Go resolver).
+common --@rules_go//go/config:pure

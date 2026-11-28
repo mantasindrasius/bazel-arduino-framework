@@ -126,6 +126,35 @@ that re-runs the generator reads), the core's own `boards.txt` and
   or a library without sources is a normal library, not an error — the
   layout-detection and source globs tolerate empty results.
 
+### External libraries
+
+A third-party Arduino library is pinned once and built twice from the same
+archive:
+
+- **Pin**: one `http_archive` per workspace, `build_file_content` naming a
+  checked-in `BUILD` file beside the sketch, pinned with `sha256`.
+- **For the board**: `arduino_library` compiles the library's sources
+  against the core — `deps` names `@<core>//:core` and any bundled core
+  library the headers include (RadioLib's `Module.h` includes `SPI.h`, so
+  the ESP32 example's `:radiolib` also deps on `@<core>//:SPI`). The sketch
+  reaches it through `arduino_project`'s `deps`.
+- **For the host**: a plain `cc_library` over the same sources in the same
+  `BUILD` file. A library that selects its platform on the `ARDUINO` macro
+  needs no patch — RadioLib's `BuildOpt.h` falls back to its "Generic"
+  platform when `ARDUINO` is not defined, and the caller supplies the
+  hardware abstraction instead. A `cc_test` then runs the library's driver
+  against an emulated peripheral: `examples/arduino_lora` drives RadioLib's
+  SX1276 through a `RadioLibHal` at the SPI-register level and asserts the
+  datasheet's behaviour (chip found on `begin()`, the datasheet formula's
+  time on air, the payload bytes landing in the FIFO).
+- **Reproducibility**: a library whose sources expand `__DATE__`/`__TIME__`
+  embeds the wall-clock date unless the toolchain family redacts the macros.
+  The clang and gcc families redact by default; a family that does not (zig)
+  needs the redaction as the host target's `copts` — the same three
+  `-Wno-builtin-macro-redefined`/`-D__DATE__="redacted"` flags the
+  families carry — because zig's driver rejects the expansion outright in
+  `-c opt`.
+
 ### Firmware, flashing and OTA
 
 - `arduino_firmware(name, binary, chip = "esp32", bootloader,
@@ -408,6 +437,20 @@ image assembled from esptool's `elf2image` outputs by the Go `elf2bin` tool.
   the common script).
 - ✅ **Completed**: `examples/arduino_esp8266//:generated_core_up_to_date_test`
   — the checked-in 3.0.2 generated BUILD matches what the tool writes today.
+- ✅ **Completed**: `examples/arduino_lora//:sketch_elf_machine_test` — the
+  RadioLib sketch ELF is Xtensa.
+- ✅ **Completed**: `examples/arduino_lora//:sketch_elf_test` — the sketch
+  ELF's symbol table defines `app_main`, `setup`, `loop`,
+  `SX1276::begin(ConfigLoRa_t const&)` and `SX127x::transmit`.
+- ✅ **Completed**: `examples/arduino_lora//:firmware_image_test` — the
+  merged image is a valid ESP image at the app offset 0x10000.
+- ✅ **Completed**: `examples/arduino_lora//:radiolib_host_test` — RadioLib
+  built for the host from the same archive runs against the emulated SX1276:
+  `begin()` finds the chip, `getTimeOnAir(10)` is 168960 µs (the datasheet
+  formula, computed in the test), `transmit()` writes exactly the payload
+  bytes to the FIFO.
+- ✅ **Completed**: `examples/arduino_lora//:generated_core_up_to_date_test`
+  — the checked-in 2.0.14 generated BUILD matches what the tool writes today.
 
 ### Hermeticity
 
@@ -426,6 +469,8 @@ image assembled from esptool's `elf2image` outputs by the Go `elf2bin` tool.
   toolchains and memory-type handling).
 - The ESP8266 support is `nodemcuv2`-style boards only (one variant, one
   flash-size menu option tested).
+- The emulated radio stops at the SPI register file and FIFO capture: real
+  RF behaviour (airtime, range, interrupts) is not tested.
 
 ## Related Documentation
 
