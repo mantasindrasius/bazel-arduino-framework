@@ -201,3 +201,9 @@ cc_library(
         "-Wl,--end-group",
     ],
 )
+# --- n3: the firmware inputs arduino_project needs, from the 1.0.6 package -----------------------
+exports_files([
+    "tools/sdk/bin/bootloader_dio_40m.bin",
+    "tools/partitions/default.csv",
+    "tools/partitions/boot_app0.bin",
+])

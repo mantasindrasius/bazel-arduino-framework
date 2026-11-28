@@ -1,0 +1,398 @@
+"""Arduino firmware rules: thin wrappers over plain cc_* targets (#arduino n3).
+
+Re-exported from //arduino:defs.bzl with:
+
+    load("//arduino:firmware.bzl", _arduino_firmware = "arduino_firmware", _arduino_ota = "arduino_ota", _arduino_project = "arduino_project", _arduino_upload = "arduino_upload")
+    arduino_firmware = _arduino_firmware
+    arduino_upload = _arduino_upload
+    arduino_ota = _arduino_ota
+    arduino_project = _arduino_project
+"""
+
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("//cc:defs.bzl", "cc_target_binary")
+
+CHIPS = ["esp32", "esp8266"]
+
+# The esptool offsets of the pieces of a classic ESP32 Arduino flash image, in the order the
+# merged image assembles them: the second-stage bootloader, the partition table, the OTA data
+# (boot_app0) and the application.
+_ESP32_OFFSETS = [
+    ("0x1000", "bootloader"),
+    ("0x8000", "partitions"),
+    ("0xe000", "boot_app0"),
+    ("0x10000", "app"),
+]
+
+def _single_file(ctx, attr_name):
+    """The one file the attr's target provides: the ELF or image the rule consumes."""
+    info = getattr(ctx.attr, attr_name)[DefaultInfo]
+    files = info.files.to_list()
+    if len(files) == 1:
+        return files[0]
+    executable = info.files_to_run.executable
+    if executable == None:
+        fail("%s: %s must provide exactly one file" % (ctx.label, attr_name))
+    return executable
+
+def _required_file(ctx, attr_name, what):
+    if not getattr(ctx.attr, attr_name):
+        fail("%s: %s is required to build an %s image" % (ctx.label, attr_name, what))
+    return _single_file(ctx, attr_name)
+
+def _esptool_flash_args(args, flash_mode, flash_freq, flash_size):
+    """The flash-parameter options esptool writes into the image header."""
+    args.add("--flash-mode", flash_mode)
+    args.add("--flash-freq", flash_freq)
+    args.add("--flash-size", flash_size)
+
+def _elf2image(ctx, esptool, chip, elf, outputs, split_irom):
+    """Runs `esptool elf2image` over an ELF.
+
+    esp32: esptool writes the one file `--output` names. esp8266 (a version-1 image): the RAM
+    segments' image and the flash-resident IROM data come as two files, named by suffixing the
+    flash offset to the --output prefix, so they are moved to the names the rule declares.
+    """
+    args = [
+        "--chip", chip,
+        "elf2image",
+        "--flash-mode", ctx.attr.flash_mode,
+        "--flash-freq", ctx.attr.flash_freq,
+        "--flash-size", ctx.attr.flash_size,
+    ]
+    if not split_irom:
+        args.extend(["--output", outputs[0].path])
+    else:
+        # The RAM segments' image is the offset-0 output; the other one is the IROM data.
+        prefix = outputs[0].dirname + "/" + ctx.label.name + "_elf2image"
+        args.extend(["--output", prefix])
+        command = "\"$1\" --chip \"$2\" \"$3\" --flash-mode \"$4\" --flash-freq \"$5\" --flash-size \"$6\" --output \"$7\" \"$8\"\n"
+        command += "for f in \"$7\"0x*.bin; do\n  case \"$f\" in\n"
+        command += "    *0x000000.bin) mv \"$f\" \"$9\" ;;\n"
+        command += "    *) mv \"$f\" \"${10}\" ;;\n"
+        command += "  esac\ndone\n"
+        args.extend([prefix, elf.path])
+        args.extend([output.path for output in outputs])
+        ctx.actions.run_shell(
+            inputs = [elf],
+            outputs = outputs,
+            tools = [esptool],
+            command = command,
+            arguments = args,
+            mnemonic = "EsptoolElf2Image",
+            progress_message = "esptool elf2image %s: %s" % (chip, elf.short_path),
+        )
+        return
+    args.append(elf.path)
+    ctx.actions.run(
+        inputs = [elf],
+        outputs = outputs,
+        executable = esptool,
+        arguments = args,
+        mnemonic = "EsptoolElf2Image",
+        progress_message = "esptool elf2image %s: %s" % (chip, elf.short_path),
+    )
+
+def _firmware_esp32(ctx, elf):
+    """The ESP32 image: esptool elf2image, then the merged classic flash image."""
+    esptool = ctx.executable._esptool
+
+    if not ctx.attr.merge:
+        app = ctx.actions.declare_file(ctx.label.name + ".bin")
+        _elf2image(ctx, esptool, "esp32", elf, [app], split_irom = False)
+        return app
+
+    app = ctx.actions.declare_file(ctx.label.name + "_app_raw.bin")
+    _elf2image(ctx, esptool, "esp32", elf, [app], split_irom = False)
+
+    partitions = _required_file(ctx, "partitions_csv", "esp32")
+    bootloader = _required_file(ctx, "bootloader", "esp32")
+    boot_app0 = _required_file(ctx, "boot_app0", "esp32")
+    partitions_bin = ctx.actions.declare_file(ctx.label.name + "_partitions.bin")
+    ctx.actions.run(
+        inputs = [partitions],
+        outputs = [partitions_bin],
+        executable = ctx.executable._parttool,
+        arguments = [partitions.path, partitions_bin.path],
+        mnemonic = "GenEsp32Part",
+        progress_message = "gen_esp32part: %s" % partitions.short_path,
+    )
+
+    merged = ctx.actions.declare_file(ctx.label.name + ".bin")
+    args = ctx.actions.args()
+    args.add("--chip", "esp32")
+    args.add("merge-bin")
+    args.add("--output", merged.path)
+    _esptool_flash_args(args, ctx.attr.flash_mode, ctx.attr.flash_freq, ctx.attr.flash_size)
+    for offset, attr in _ESP32_OFFSETS:
+        if attr == "app":
+            args.add(offset, app.path)
+        elif attr == "partitions":
+            args.add(offset, partitions_bin.path)
+        else:
+            args.add(offset, _single_file(ctx, attr).path)
+    ctx.actions.run(
+        inputs = [bootloader, partitions_bin, boot_app0, app],
+        outputs = [merged],
+        executable = esptool,
+        arguments = [args],
+        mnemonic = "EsptoolMergeBin",
+        progress_message = "esptool merge-bin: %s" % merged.short_path,
+    )
+    return merged
+
+def _firmware_esp8266(ctx, elf):
+    """The ESP8266 image: eboot at 0x0 and the app image at 0x1000, as elf2bin.py lays them out.
+
+    esptool's version-1 elf2image keeps the IROM data out of the image (a second output), so
+    the app image is assembled from esptool's outputs with the Go elf2bin tool: the IROM
+    segment first — its position in the file is the flash offset its load address maps to —
+    then the RAM segments, then the checksum; the eboot CRC goes over the whole file.
+    """
+    esptool = ctx.executable._esptool
+    eboot = _required_file(ctx, "eboot", "esp8266")
+
+    eboot_image = ctx.actions.declare_file(ctx.label.name + "_eboot_image.bin")
+    _elf2image(ctx, esptool, "esp8266", eboot, [eboot_image], split_irom = False)
+
+    ram = ctx.actions.declare_file(ctx.label.name + "_ram.bin")
+    irom = ctx.actions.declare_file(ctx.label.name + "_irom.bin")
+    _elf2image(ctx, esptool, "esp8266", elf, [ram, irom], split_irom = True)
+
+    out = ctx.actions.declare_file(ctx.label.name + ".bin")
+    args = ctx.actions.args()
+    args.add("--eboot-image", eboot_image.path)
+    args.add("--ram-image", ram.path)
+    args.add("--irom-image", irom.path)
+    args.add("--elf", elf.path)
+    args.add("--out", out.path)
+    ctx.actions.run(
+        inputs = [eboot_image, ram, irom, elf],
+        outputs = [out],
+        executable = ctx.executable._elf2bin,
+        arguments = args,
+        mnemonic = "Elf2Bin",
+        progress_message = "elf2bin: %s" % out.short_path,
+    )
+    return out
+
+def _arduino_firmware_impl(ctx):
+    elf = _single_file(ctx, "binary")
+    if ctx.attr.chip == "esp32":
+        out = _firmware_esp32(ctx, elf)
+    else:
+        out = _firmware_esp8266(ctx, elf)
+    return [DefaultInfo(files = depset([out]))]
+
+arduino_firmware = rule(
+    implementation = _arduino_firmware_impl,
+    doc = """Turns a sketch ELF into a flashable image `<name>.bin`.
+
+esp32: `esptool elf2image --chip esp32` → app image, then `esptool merge-bin` with the
+bootloader (0x1000), the partition table built from `partitions_csv` by the Go gen_esp32part
+(0x8000), `boot_app0` (0xe000) and the app (0x10000).
+
+esp8266: no Python — the core's tools/elf2bin.py is NOT used. The image is assembled with the
+Go elf2bin tool from esptool's own `elf2image --chip esp8266` outputs (a version-1 image), in
+the layout elf2bin.py produces: the eboot bootloader image at 0x0 and the app image at 0x1000,
+whose first segment is .irom0.text, loaded at 0x40200000 + its flash offset (0x1010 for an
+Arduino sketch, so the segment's data sits at file offset 0x1010); the eboot CRC of the whole
+file is stored at the offsets elf2bin.py's add_crc writes it to.""",
+    attrs = {
+        "binary": attr.label(mandatory = True, allow_single_file = True, doc = "The sketch ELF (e.g. a cc_target_binary)."),
+        "chip": attr.string(default = "esp32", values = CHIPS),
+        "bootloader": attr.label(allow_single_file = True, doc = "esp32: the core's bootloader .bin for the flash mode/frequency."),
+        "partitions_csv": attr.label(allow_single_file = True, doc = "esp32: the partition table CSV (e.g. tools/partitions/default.csv)."),
+        "eboot": attr.label(allow_single_file = True, doc = "esp8266: the core's bootloaders/eboot/eboot.elf, placed at 0x0."),
+        "boot_app0": attr.label(allow_single_file = True, doc = "esp32: tools/partitions/boot_app0.bin."),
+        "flash_mode": attr.string(default = "dio", values = ["qio", "qout", "dio", "dout"]),
+        "flash_freq": attr.string(default = "40m", values = ["80m", "40m", "26m", "20m"]),
+        "flash_size": attr.string(default = "4MB"),
+        "merge": attr.bool(default = True, doc = "esp32: merge bootloader, partitions, boot_app0 and app into one image at 0x0. False: the app image alone (what OTA sends)."),
+        "_esptool": attr.label(default = "//arduino/private:esptool", executable = True, cfg = "exec", allow_single_file = True),
+        "_parttool": attr.label(default = "//arduino/parttool/cmd/gen_esp32part", executable = True, cfg = "exec"),
+        "_elf2bin": attr.label(default = "//arduino/elf2bin/cmd/elf2bin", executable = True, cfg = "exec"),
+    },
+)
+
+def _launcher(ctx, command_line):
+    """The launcher script of a runnable rule: the tool plus its image, run from the runfiles.
+
+    `bazel run` starts the target with the working directory inside its runfiles tree (the main
+    repository's directory), where every file's short path resolves — the same paths the
+    `$(rootpath)` expansions of an sh_test's args use.
+    """
+    out = ctx.actions.declare_file(ctx.label.name)
+    ctx.actions.write(
+        output = out,
+        is_executable = True,
+        content = "\n".join([
+            "#!/bin/sh",
+            "# Generated by %s. Run with: bazel run %s -- <options>" % (ctx.label, ctx.label),
+            "set -eu",
+            command_line,
+            "",
+        ]),
+    )
+    return out
+
+def _arduino_upload_impl(ctx):
+    firmware = _single_file(ctx, "firmware")
+    esptool = ctx.executable._esptool
+    launcher = _launcher(
+        ctx,
+        "exec \"%s\" --chip \"%s\" \"$@\" write-flash \"%s\" \"%s\"" % (
+            esptool.short_path,
+            ctx.attr.chip,
+            ctx.attr.offset,
+            firmware.short_path,
+        ),
+    )
+    return [
+        DefaultInfo(
+            files = depset([launcher]),
+            executable = launcher,
+            runfiles = ctx.runfiles(files = [esptool, firmware]),
+        ),
+    ]
+
+arduino_upload = rule(
+    implementation = _arduino_upload_impl,
+    executable = True,
+    doc = """`bazel run :<name> -- --port <device> [--baud <n>]` flashes `firmware` over serial with esptool.
+
+The extra arguments go to esptool, before its `write-flash` command: the image is flashed at
+`offset` (0x0 for a merged esp32 image or an esp8266 image).""",
+    attrs = {
+        "firmware": attr.label(mandatory = True, allow_single_file = [".bin"]),
+        "chip": attr.string(default = "esp32", values = CHIPS),
+        "offset": attr.string(default = "0x0", doc = "0x0 for a merged esp32 image or an esp8266 image."),
+        "_esptool": attr.label(default = "//arduino/private:esptool", executable = True, cfg = "exec", allow_single_file = True),
+    },
+)
+
+def _arduino_ota_impl(ctx):
+    firmware = _single_file(ctx, "firmware")
+    ota = ctx.executable._ota
+    launcher = _launcher(
+        ctx,
+        "exec \"%s\" --file \"%s\" \"$@\"" % (ota.short_path, firmware.short_path),
+    )
+    return [
+        DefaultInfo(
+            files = depset([launcher]),
+            executable = launcher,
+            runfiles = ctx.runfiles(files = [ota, firmware]),
+        ),
+    ]
+
+arduino_ota = rule(
+    implementation = _arduino_ota_impl,
+    executable = True,
+    doc = "`bazel run :<name> -- --host <ip> [--port 3232] [--password <p>]` uploads the app image over the network (espota protocol, Go client).",
+    attrs = {
+        "firmware": attr.label(mandatory = True, allow_single_file = [".bin"], doc = "The app image (not the merged image)."),
+        "_ota": attr.label(default = "//arduino/ota/cmd/arduino_ota", executable = True, cfg = "exec"),
+    },
+)
+
+def _core_ld_scripts(core):
+    """The linker-scripts filegroup that belongs to `core`'s repo and package.
+
+    A core's `linkopts` pass the ESP-IDF linker scripts with `-T $(execpath ...)`; a dep's
+    linkopts cannot add link inputs, so the linking binary declares them. Every core this
+    module wires — a hand-written BUILD or board_gen's generated one — exposes them as
+    `ld_scripts` next to the core target. The label is derived from the label as the caller
+    wrote it and mapped in the caller's context (`native.package_relative_label`), so it lands
+    in the core's repository whatever the mapping is.
+    """
+    if ":" in core:
+        ld_scripts = core.rsplit(":", 1)[0] + ":ld_scripts"
+    elif core.startswith("@") and "//" not in core:
+        ld_scripts = core + "//:ld_scripts"
+    else:
+        ld_scripts = ":ld_scripts"
+    return native.package_relative_label(ld_scripts)
+
+def arduino_project(
+        name,
+        srcs,
+        target,
+        core,
+        chip = "esp32",
+        deps = [],
+        copts = [],
+        ld_scripts = None,
+        bootloader = None,
+        partitions_csv = None,
+        boot_app0 = None,
+        flash_mode = "dio",
+        flash_freq = "40m",
+        flash_size = "4MB",
+        **kwargs):
+    """A sketch as one thin target: expands to plain, individually usable targets.
+
+    - `<name>_sketch`: cc_binary of `srcs` + `core` + `deps` (any configuration)
+    - `<name>_elf`: cc_target_binary(target = target) — the ELF built with that cc.target's toolchain
+    - `<name>`: arduino_firmware — the flashable image `<name>.bin` (esp32: merged, at 0x0)
+    - `<name>_app`: arduino_firmware(merge = False) — the app image alone
+    - `<name>_upload`: arduino_upload of `<name>` (bazel run, serial)
+    - `<name>_ota`: arduino_ota of `<name>_app` (bazel run, network)
+
+    The other keyword arguments go to the sketch's cc_binary (`tags` and `visibility` excepted:
+    the sketch is tagged `manual` so a plain `//...` build never links it in the host
+    configuration). `ld_scripts` defaults to the core's own `ld_scripts` filegroup — see
+    `_core_ld_scripts`.
+    """
+    tags = ["manual"] + list(kwargs.pop("tags", []))
+    visibility = kwargs.pop("visibility", None)
+    if ld_scripts == None:
+        ld_scripts = [_core_ld_scripts(core)]
+    cc_binary(
+        name = name + "_sketch",
+        srcs = srcs,
+        deps = [core] + list(deps),
+        copts = copts,
+        additional_linker_inputs = ld_scripts,
+        tags = tags,
+        visibility = visibility,
+        **kwargs
+    )
+    cc_target_binary(
+        name = name + "_elf",
+        binary = ":" + name + "_sketch",
+        target = target,
+    )
+    arduino_firmware(
+        name = name,
+        binary = ":" + name + "_elf",
+        chip = chip,
+        bootloader = bootloader,
+        partitions_csv = partitions_csv,
+        boot_app0 = boot_app0,
+        flash_mode = flash_mode,
+        flash_freq = flash_freq,
+        flash_size = flash_size,
+        visibility = visibility,
+    )
+    arduino_firmware(
+        name = name + "_app",
+        binary = ":" + name + "_elf",
+        chip = chip,
+        flash_mode = flash_mode,
+        flash_freq = flash_freq,
+        flash_size = flash_size,
+        merge = False,
+        visibility = visibility,
+    )
+    arduino_upload(
+        name = name + "_upload",
+        firmware = ":" + name,
+        chip = chip,
+        visibility = visibility,
+    )
+    arduino_ota(
+        name = name + "_ota",
+        firmware = ":" + name + "_app",
+        visibility = visibility,
+    )
