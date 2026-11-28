@@ -1,6 +1,7 @@
 load("@bazel_cc_hermetic//cc:defs.bzl", "platform_binary")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
+load("@bazel_cc_hermetic//arduino:defs.bzl", "arduino_project")
 
 CHECKS = "@bazel_cc_hermetic//tests/checks"
 
@@ -130,4 +131,68 @@ sh_test(
     srcs = ["tests/elf32_entry.sh"],
     args = ["$(rootpath :blink_esp32)"],
     data = [":blink_esp32"],
+)
+
+# --- n3: the sketch as one thin arduino_project, and checks of what it expands to -----------------
+
+# Expands to :blink_fw_sketch, :blink_fw_elf (cc_target_binary, target "esp32"), :blink_fw (merged
+# image), :blink_fw_app (app image), :blink_fw_upload and :blink_fw_ota (bazel run).
+arduino_project(
+    name = "blink_fw",
+    srcs = ["src/blink.cpp"],
+    boot_app0 = "@esp32_core//:tools/partitions/boot_app0.bin",
+    bootloader = "@esp32_core//:tools/sdk/bin/bootloader_dio_40m.bin",
+    chip = "esp32",
+    core = "@esp32_core//:core",
+    flash_freq = "40m",
+    flash_mode = "dio",
+    partitions_csv = "@esp32_core//:tools/partitions/default.csv",
+    target = "esp32",
+)
+
+# The app inside the merged image is a valid ESP32 image (magic, segments, checksum).
+sh_test(
+    name = "firmware_image_test",
+    srcs = [CHECKS + ":esp_image.sh"],
+    args = [
+        "$(rootpath :blink_fw)",
+        "esp32",
+        "0x10000",
+    ],
+    data = [":blink_fw"],
+)
+
+# The merged image puts bootloader, partition table, boot_app0 and app where the ESP32 ROM and
+# the 1.0.6 bootloader look for them.
+sh_test(
+    name = "firmware_layout_test",
+    srcs = ["tests/esp32_layout.sh"],
+    args = [
+        "$(rootpath :blink_fw)",
+        "$(rootpath @esp32_core//:tools/partitions/boot_app0.bin)",
+    ],
+    data = [
+        ":blink_fw",
+        "@esp32_core//:tools/partitions/boot_app0.bin",
+    ],
+)
+
+# arduino_project made all its targets; the upload and OTA launchers are executable.
+sh_test(
+    name = "project_targets_test",
+    srcs = ["tests/project_targets.sh"],
+    args = [
+        "$(rootpath :blink_fw_elf)",
+        "$(rootpath :blink_fw)",
+        "$(rootpath :blink_fw_app)",
+        "$(rootpath :blink_fw_upload)",
+        "$(rootpath :blink_fw_ota)",
+    ],
+    data = [
+        ":blink_fw",
+        ":blink_fw_app",
+        ":blink_fw_elf",
+        ":blink_fw_ota",
+        ":blink_fw_upload",
+    ],
 )
