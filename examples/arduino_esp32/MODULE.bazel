@@ -30,7 +30,31 @@ cc.compiler(
 cc.target(
     name = "esp32",
     compiler = "xtensa_esp32_gcc",
+    # The compile and link flags of the xtensa target, from the core's
+    # platform.txt: compiler.c.flags and compiler.cpp.flags share the
+    # target-level flags (-mlongcalls, -fstrict-volatile-bitfields, the
+    # section flags, -fstack-protector); the language standards and the
+    # C++-only flags go to cxxopts (-std=gnu99 on a C++ compile is harmless:
+    # the later -std=gnu++11 wins); the recipe's -Wl,-EL is the link flag.
+    copts = [
+        "-std=gnu99",
+        "-mlongcalls",
+        "-fstrict-volatile-bitfields",
+        "-fstack-protector",
+        "-ffunction-sections",
+        "-fdata-sections",
+        # platform.txt compiles with -g3 in both compiler.c.flags and
+        # compiler.cpp.flags; the debug info is what keeps the plain source
+        # names (setup, loop) in the ELF beside the mangled ones.
+        "-g3",
+    ],
+    cxxopts = [
+        "-std=gnu++11",
+        "-fexceptions",
+        "-fno-rtti",
+    ],
     freestanding = True,
+    linkopts = ["-Wl,-EL"],
     static_cxx_runtime = False,
     target_compatible_with = [
         "@platforms//cpu:xtensa",

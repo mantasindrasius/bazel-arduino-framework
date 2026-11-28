@@ -22,6 +22,9 @@ cc_binary(
     srcs = ["src/blink.cpp"],
     target_compatible_with = ESP32,
     deps = ["@esp32_core//:core"],
+    # The core's linkopts pass the ESP-IDF linker scripts with -T; a dep's
+    # linkopts cannot add link inputs, so the binary declares them here.
+    additional_linker_inputs = ["@esp32_core//:ld_scripts"],
 )
 
 platform_binary(
