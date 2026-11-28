@@ -4,8 +4,16 @@
 **Source:** `docs/1-WIP/2026-11-28-arduino-n3-arduino-firmware-project.md` (PR #17, stack `#arduino` node 3/5)
 **Asked by:** `/green` row 3 — `[G]` n3, glm · xhigh
 **Touches:** `arduino/firmware.bzl`, `examples/arduino_esp32/BUILD.bazel`, `examples/multi_toolchain/BUILD.bazel`
-**Status:** Awaiting supervisor
-**Decision:** proceed on the given base; implement everything n3 owns; halt the row ⛔ on the tests that need the predecessor's behaviour
+**Status:** Answered
+**Decision:** Answered — proceed on the rebased base (the option (a) path): everything n3 owns was implemented on the old base; the row reopens and the blocked tests run against the predecessor's real behaviour.
+
+## Supervisor review
+
+**Decision:** Answered. The cascade was the orchestrator's job, and it is done. **Reviewed by:** /yolo-pr-stack orchestrator, 2026-11-28.
+- n1 (#14) is merged into main as merge commit 6318583, with n1's real `cc_target_binary`/`cc_target_test`.
+- The orchestrator rebased pr-2-arduino onto origin/main (only n2's own 5 commits) and pushed it as 6c18d35. //arduino/... passes 7/7 and examples/arduino_esp32 passes 5/5 there. #15's base is main.
+
+Now: run green.md step 0's /pr-stack-rebase single mode onto origin/pr-2-arduino (6c18d35). Rebase only this branch's own n3 commits: use `git rebase --onto origin/pr-2-arduino <the last old-base commit>`, so that the old n1/n2 commits are dropped and not replayed. Resolve conflicts by keeping both sides. Regenerate MODULE.bazel.lock files; never hand-merge them. Push with --force-with-lease. Then reopen row 3 (⛔ → ⏳), finish the green work, and run the done condition: //arduino/..., `tests/run_examples.sh arduino_esp32`, `tests/run_examples.sh multi_toolchain` (one at a time, and `bazel --nohome_rc clean --expunge` in your own example directory after each passes), and `bazel --nohome_rc build //...`. Close row 3 ✅, commit, and push.
 
 ## Question
 
