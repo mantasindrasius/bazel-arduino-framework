@@ -94,14 +94,20 @@ The generated `BUILD` file contains `:core` (core + variant sources, SDK
 headers, the recipe's defines and includes, the recipe's link group over the
 SDK archives, `alwayslink`), `:ld_scripts`, `:sdk_libs`, one `cc_import` per
 resolved prebuilt SDK library, and one `cc_library` per bundled
-`libraries/<name>`.
+`libraries/<name>`. It also exports the inputs a consumer needs downstream:
+a `core_dir` filegroup over the whole extracted core (what a tool or test
+that re-runs the generator reads), the core's own `boards.txt` and
+`platform.txt`, and the firmware inputs (`bootloader`, `partitions_csv`,
+`boot_app0`, `eboot`) the board's build assembles.
 
 ### The rule
 
 - `arduino_library(name, deps, copts, defines, visibility)` — the library
   repository's `BUILD` file (e.g. an `http_archive`'s
   `build_file_content`), layout detected as above; `deps` names other
-  libraries and the core (`@<core>//:core`).
+  libraries and the core (`@<core>//:core`). An absent `utility/` directory
+  or a library without sources is a normal library, not an error — the
+  layout-detection and source globs tolerate empty results.
 
 ### Firmware, flashing and OTA
 
@@ -115,6 +121,11 @@ resolved prebuilt SDK library, and one `cc_library` per bundled
     0x1000, the partition table built from `partitions_csv` by the Go
     `gen_esp32part` at 0x8000, `boot_app0` at 0xe000 and the app at 0x10000.
     `merge = False` yields the app image alone (what OTA sends).
+  - **bootloader**: a 1.x core ships it already converted (a `.bin`, passed
+    through unchanged); a 2.x core (arduino-esp32 2.0.14) ships only an ELF,
+    which the rule converts with `esptool elf2image` and the rule's flash
+    mode/frequency/size — the invocation of the core's own prebuild hook
+    (`recipe.hooks.prebuild.4.pattern`).
   - **esp8266**: no Python. The core's `tools/elf2bin.py` is not used; the
     image is assembled by the Go `elf2bin` tool from esptool's own
     `elf2image --chip esp8266` outputs (a version-1 image) in the layout
@@ -213,6 +224,41 @@ A worked example lives in [`examples/arduino_esp32`](../../examples/arduino_esp3
 its `esp32_core.generated.BUILD` is checked in and an `sh_test` fails when it
 drifts from what the tool would write today.
 
+The same shape works on arduino-esp32 2.0.14, whose 2.x layout keeps its
+flags inline in `platform.txt` (`.esp32` chip keys) and ships its bootloader
+only as an ELF:
+
+```sh
+# once, in the workspace that vendors the core:
+bazel run @bazel_cc_hermetic//arduino:board_gen -- \
+    --core external/esp32_core --board esp32 \
+    --menu PartitionScheme=default --out core.BUILD
+```
+
+```starlark
+# BUILD.bazel — a WiFi + PubSubClient sketch as one thin target; the ELF
+# bootloader is converted by arduino_firmware, the 1.x .bin path unchanged:
+arduino_project(
+    name = "sketch",
+    srcs = ["src/main.cpp"],
+    target = "esp32",
+    core = "@esp32_core//:core",
+    deps = ["@pubsubclient", "@esp32_core//:WiFi"],
+    bootloader = "@esp32_core//:tools/sdk/esp32/bin/bootloader_qio_80m.elf",
+    partitions_csv = "@esp32_core//:tools/partitions/default.csv",
+    boot_app0 = "@esp32_core//:tools/partitions/boot_app0.bin",
+    flash_mode = "qio",
+    flash_freq = "80m",
+)
+```
+
+A second worked example lives in
+[`examples/arduino_esp32_2x`](../../examples/arduino_esp32_2x): the
+generated 2.0.14 core BUILD is checked in, an `sh_test` fails when it drifts
+from what the tool would write today, and the sketch links PubSubClient v2.8
+(src-layout library, no `utility/`) and the SDK's WiFi stack into a
+flashable image.
+
 ## Acceptance Criteria
 
 ### Functional
@@ -257,6 +303,16 @@ drifts from what the tool would write today.
   sketch built through `arduino_project` links the workspace's shared
   `//lib:shared` (Xtensa ELF, the library's report string in the ELF, a valid
   image at 0x10000).
+- ✅ **Completed**: `examples/arduino_esp32_2x//:sketch_elf_machine_test` —
+  the 2.0.14 sketch ELF is Xtensa.
+- ✅ **Completed**: `examples/arduino_esp32_2x//:sketch_elf_test` — the ELF's
+  symbol table defines `setup`, `loop`, `PubSubClient::publish` and the SDK's
+  `esp_wifi_start`.
+- ✅ **Completed**: `examples/arduino_esp32_2x//:firmware_image_test` — the
+  merged 2.0.14 image (ELF bootloader converted) is a valid ESP image at the
+  app offset 0x10000.
+- ✅ **Completed**: `examples/arduino_esp32_2x//:generated_core_up_to_date_test`
+  — the checked-in 2.0.14 generated BUILD matches what the tool writes today.
 
 ### Hermeticity
 
@@ -271,6 +327,8 @@ drifts from what the tool would write today.
 - The generated `BUILD` file is checked in; a core version bump means
   re-running the tool (`generated_core_up_to_date_test` fails until then).
 - Real flashing (a physical board) is not tested in CI.
+- The 2.x support is ESP32 only (not S2/S3/C3 — those chips have their own
+  toolchains and memory-type handling).
 
 ## Related Documentation
 

@@ -2,6 +2,7 @@ package boardgen
 
 import (
 	"fmt"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -66,6 +67,10 @@ func (c *core) renderBuildFile() (string, error) {
 	b.WriteString("load(\"@rules_cc//cc:cc_library.bzl\", \"cc_library\")\n")
 	b.WriteString("\npackage(default_visibility = [\"//visibility:public\"])\n\n")
 
+	// The whole extracted core: what a tool that reads the core's own build description
+	// needs in its runfiles (board_gen's up-to-date test re-runs the generator over it).
+	b.WriteString("filegroup(\n    name = \"core_dir\",\n    srcs = glob([\"**\"]),\n)\n\n")
+
 	for _, lib := range libs {
 		fmt.Fprintf(b, "cc_import(\n    name = \"sdk_%s\",\n    static_library = \"%s\",\n)\n\n", lib.name, strLit(lib.archive))
 	}
@@ -115,7 +120,7 @@ func (c *core) renderBuildFile() (string, error) {
         "cores/%[1]s/**/*.cpp",
         "variants/%[2]s/**/*.c",
         "variants/%[2]s/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob(
         [
             "cores/%[1]s/**/*.h",
@@ -130,6 +135,7 @@ func (c *core) renderBuildFile() (string, error) {
             "**/*.c",
             "**/*.cpp",
         ],
+        allow_empty = True,
     ),
     data = [
 `, variant)
@@ -182,10 +188,60 @@ func (c *core) renderBuildFile() (string, error) {
 		return "", err
 	}
 	for _, library := range libraries {
-		fmt.Fprintf(b, "\ncc_library(\n    name = \"%s\",\n    srcs = glob([\n        \"libraries/%s/src/**/*.c\",\n        \"libraries/%s/src/**/*.cpp\",\n    ]),\n    hdrs = glob([\n        \"libraries/%s/src/**/*.h\",\n    ]),\n    includes = [\n        \"libraries/%s/src\",\n    ],\n    deps = [\":core\"],\n)\n", library, library, library, library, library)
+		fmt.Fprintf(b, "\ncc_library(\n    name = \"%s\",\n    srcs = glob([\n        \"libraries/%s/src/**/*.c\",\n        \"libraries/%s/src/**/*.cpp\",\n    ], allow_empty = True),\n    hdrs = glob([\n        \"libraries/%s/src/**/*.h\",\n    ], allow_empty = True),\n    includes = [\n        \"libraries/%s/src\",\n    ],\n    deps = [\":core\"],\n)\n", library, library, library, library, library)
 	}
 
+	// The core's own build description, exported for the tools and tests that read it
+	// (board_gen's up-to-date test re-runs the generator over the core archive's
+	// boards.txt and platform.txt), plus the firmware inputs the consumers pass to
+	// arduino_project.
+	fmt.Fprintf(b, "\nexports_files([\n    \"boards.txt\",\n    \"platform.txt\",\n")
+	for _, input := range c.firmwareInputs() {
+		fmt.Fprintf(b, "    \"%s\",\n", strLit(input))
+	}
+	fmt.Fprintf(b, "])\n")
+
 	return b.String(), nil
+}
+
+// firmwareInputs lists the prebuilt files the flashable image assembles, relative to the
+// core, sorted: the partition tables and the OTA data (boot_app0) of tools/partitions, and
+// the prebuilt bootloaders of the SDK's bin directory (a 1.x core ships them as .bin, a 2.x
+// core as .elf). Consumers pass them to arduino_project; in a generated core they are
+// reachable only when the BUILD file exports them.
+func (c *core) firmwareInputs() []string {
+	var inputs []string
+	add := func(dir, name string) {
+		inputs = append(inputs, filepath.ToSlash(filepath.Join(dir, name)))
+	}
+	for _, entry := range c.entries("tools/partitions") {
+		switch {
+		case strings.HasSuffix(entry, ".csv"), entry == "boot_app0.bin":
+			add("tools/partitions", entry)
+		}
+	}
+	binDir := filepath.Join(c.rel(c.prop("compiler.sdk.path")), "bin")
+	for _, entry := range c.entries(binDir) {
+		if strings.HasPrefix(entry, "bootloader_") &&
+			(strings.HasSuffix(entry, ".bin") || strings.HasSuffix(entry, ".elf")) {
+			add(binDir, entry)
+		}
+	}
+	sort.Strings(inputs)
+	return inputs
+}
+
+// entries lists a directory of the core, or nothing when it does not exist.
+func (c *core) entries(dir string) []string {
+	entries, err := c.resolve(dir).ReadDir()
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Base())
+	}
+	return names
 }
 
 // renderTargetSnippet renders the cc.target(copts/cxxopts) block for the consumer's

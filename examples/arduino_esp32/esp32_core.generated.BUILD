@@ -19,6 +19,11 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
 package(default_visibility = ["//visibility:public"])
 
+filegroup(
+    name = "core_dir",
+    srcs = glob(["**"]),
+)
+
 cc_import(
     name = "sdk_esp_websocket_client",
     static_library = "tools/sdk/lib/libesp_websocket_client.a",
@@ -561,7 +566,7 @@ cc_library(
         "cores/esp32/**/*.cpp",
         "variants/esp32/**/*.c",
         "variants/esp32/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob(
         [
             "cores/esp32/**/*.h",
@@ -573,6 +578,7 @@ cc_library(
             "**/*.c",
             "**/*.cpp",
         ],
+        allow_empty = True,
     ),
     data = [
         ":sdk_libs",
@@ -782,10 +788,10 @@ cc_library(
     srcs = glob([
         "libraries/ArduinoOTA/src/**/*.c",
         "libraries/ArduinoOTA/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/ArduinoOTA/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/ArduinoOTA/src",
     ],
@@ -797,10 +803,10 @@ cc_library(
     srcs = glob([
         "libraries/AsyncUDP/src/**/*.c",
         "libraries/AsyncUDP/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/AsyncUDP/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/AsyncUDP/src",
     ],
@@ -812,10 +818,10 @@ cc_library(
     srcs = glob([
         "libraries/AzureIoT/src/**/*.c",
         "libraries/AzureIoT/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/AzureIoT/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/AzureIoT/src",
     ],
@@ -827,10 +833,10 @@ cc_library(
     srcs = glob([
         "libraries/BLE/src/**/*.c",
         "libraries/BLE/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/BLE/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/BLE/src",
     ],
@@ -842,10 +848,10 @@ cc_library(
     srcs = glob([
         "libraries/BluetoothSerial/src/**/*.c",
         "libraries/BluetoothSerial/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/BluetoothSerial/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/BluetoothSerial/src",
     ],
@@ -857,10 +863,10 @@ cc_library(
     srcs = glob([
         "libraries/DNSServer/src/**/*.c",
         "libraries/DNSServer/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/DNSServer/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/DNSServer/src",
     ],
@@ -872,10 +878,10 @@ cc_library(
     srcs = glob([
         "libraries/EEPROM/src/**/*.c",
         "libraries/EEPROM/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/EEPROM/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/EEPROM/src",
     ],
@@ -887,10 +893,10 @@ cc_library(
     srcs = glob([
         "libraries/ESP32/src/**/*.c",
         "libraries/ESP32/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/ESP32/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/ESP32/src",
     ],
@@ -902,10 +908,10 @@ cc_library(
     srcs = glob([
         "libraries/ESPmDNS/src/**/*.c",
         "libraries/ESPmDNS/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/ESPmDNS/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/ESPmDNS/src",
     ],
@@ -917,10 +923,10 @@ cc_library(
     srcs = glob([
         "libraries/FFat/src/**/*.c",
         "libraries/FFat/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/FFat/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/FFat/src",
     ],
@@ -932,10 +938,10 @@ cc_library(
     srcs = glob([
         "libraries/FS/src/**/*.c",
         "libraries/FS/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/FS/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/FS/src",
     ],
@@ -947,10 +953,10 @@ cc_library(
     srcs = glob([
         "libraries/HTTPClient/src/**/*.c",
         "libraries/HTTPClient/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/HTTPClient/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/HTTPClient/src",
     ],
@@ -962,10 +968,10 @@ cc_library(
     srcs = glob([
         "libraries/HTTPUpdate/src/**/*.c",
         "libraries/HTTPUpdate/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/HTTPUpdate/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/HTTPUpdate/src",
     ],
@@ -977,10 +983,10 @@ cc_library(
     srcs = glob([
         "libraries/HTTPUpdateServer/src/**/*.c",
         "libraries/HTTPUpdateServer/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/HTTPUpdateServer/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/HTTPUpdateServer/src",
     ],
@@ -992,10 +998,10 @@ cc_library(
     srcs = glob([
         "libraries/NetBIOS/src/**/*.c",
         "libraries/NetBIOS/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/NetBIOS/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/NetBIOS/src",
     ],
@@ -1007,10 +1013,10 @@ cc_library(
     srcs = glob([
         "libraries/Preferences/src/**/*.c",
         "libraries/Preferences/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/Preferences/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/Preferences/src",
     ],
@@ -1022,10 +1028,10 @@ cc_library(
     srcs = glob([
         "libraries/SD/src/**/*.c",
         "libraries/SD/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/SD/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/SD/src",
     ],
@@ -1037,10 +1043,10 @@ cc_library(
     srcs = glob([
         "libraries/SD_MMC/src/**/*.c",
         "libraries/SD_MMC/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/SD_MMC/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/SD_MMC/src",
     ],
@@ -1052,10 +1058,10 @@ cc_library(
     srcs = glob([
         "libraries/SPI/src/**/*.c",
         "libraries/SPI/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/SPI/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/SPI/src",
     ],
@@ -1067,10 +1073,10 @@ cc_library(
     srcs = glob([
         "libraries/SPIFFS/src/**/*.c",
         "libraries/SPIFFS/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/SPIFFS/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/SPIFFS/src",
     ],
@@ -1082,10 +1088,10 @@ cc_library(
     srcs = glob([
         "libraries/SimpleBLE/src/**/*.c",
         "libraries/SimpleBLE/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/SimpleBLE/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/SimpleBLE/src",
     ],
@@ -1097,10 +1103,10 @@ cc_library(
     srcs = glob([
         "libraries/Ticker/src/**/*.c",
         "libraries/Ticker/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/Ticker/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/Ticker/src",
     ],
@@ -1112,10 +1118,10 @@ cc_library(
     srcs = glob([
         "libraries/Update/src/**/*.c",
         "libraries/Update/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/Update/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/Update/src",
     ],
@@ -1127,10 +1133,10 @@ cc_library(
     srcs = glob([
         "libraries/WebServer/src/**/*.c",
         "libraries/WebServer/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/WebServer/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/WebServer/src",
     ],
@@ -1142,10 +1148,10 @@ cc_library(
     srcs = glob([
         "libraries/WiFi/src/**/*.c",
         "libraries/WiFi/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/WiFi/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/WiFi/src",
     ],
@@ -1157,10 +1163,10 @@ cc_library(
     srcs = glob([
         "libraries/WiFiClientSecure/src/**/*.c",
         "libraries/WiFiClientSecure/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/WiFiClientSecure/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/WiFiClientSecure/src",
     ],
@@ -1172,10 +1178,10 @@ cc_library(
     srcs = glob([
         "libraries/WiFiProv/src/**/*.c",
         "libraries/WiFiProv/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/WiFiProv/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/WiFiProv/src",
     ],
@@ -1187,12 +1193,40 @@ cc_library(
     srcs = glob([
         "libraries/Wire/src/**/*.c",
         "libraries/Wire/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/Wire/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/Wire/src",
     ],
     deps = [":core"],
 )
+
+exports_files([
+    "boards.txt",
+    "platform.txt",
+    "tools/partitions/app3M_fat9M_16MB.csv",
+    "tools/partitions/boot_app0.bin",
+    "tools/partitions/default.csv",
+    "tools/partitions/default_16MB.csv",
+    "tools/partitions/default_8MB.csv",
+    "tools/partitions/default_ffat.csv",
+    "tools/partitions/ffat.csv",
+    "tools/partitions/huge_app.csv",
+    "tools/partitions/large_spiffs_16MB.csv",
+    "tools/partitions/min_spiffs.csv",
+    "tools/partitions/minimal.csv",
+    "tools/partitions/no_ota.csv",
+    "tools/partitions/noota_3g.csv",
+    "tools/partitions/noota_3gffat.csv",
+    "tools/partitions/noota_ffat.csv",
+    "tools/sdk/bin/bootloader_dio_40m.bin",
+    "tools/sdk/bin/bootloader_dio_80m.bin",
+    "tools/sdk/bin/bootloader_dout_40m.bin",
+    "tools/sdk/bin/bootloader_dout_80m.bin",
+    "tools/sdk/bin/bootloader_qio_40m.bin",
+    "tools/sdk/bin/bootloader_qio_80m.bin",
+    "tools/sdk/bin/bootloader_qout_40m.bin",
+    "tools/sdk/bin/bootloader_qout_80m.bin",
+])

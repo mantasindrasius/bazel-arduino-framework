@@ -12,6 +12,11 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
 package(default_visibility = ["//visibility:public"])
 
+filegroup(
+    name = "core_dir",
+    srcs = glob(["**"]),
+)
+
 cc_import(
     name = "sdk_foo",
     static_library = "tools/sdk/lib/libfoo.a",
@@ -40,7 +45,7 @@ cc_library(
         "cores/esp32/**/*.cpp",
         "variants/esp32/**/*.c",
         "variants/esp32/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob(
         [
             "cores/esp32/**/*.h",
@@ -52,6 +57,7 @@ cc_library(
             "**/*.c",
             "**/*.cpp",
         ],
+        allow_empty = True,
     ),
     data = [
         ":sdk_libs",
@@ -103,12 +109,17 @@ cc_library(
     srcs = glob([
         "libraries/WiFi/src/**/*.c",
         "libraries/WiFi/src/**/*.cpp",
-    ]),
+    ], allow_empty = True),
     hdrs = glob([
         "libraries/WiFi/src/**/*.h",
-    ]),
+    ], allow_empty = True),
     includes = [
         "libraries/WiFi/src",
     ],
     deps = [":core"],
 )
+
+exports_files([
+    "boards.txt",
+    "platform.txt",
+])

@@ -1,0 +1,28 @@
+name=ESP32 Arduino (fixture, 2.x layout, linker search dirs in the combine recipe)
+version=2.0.14
+
+compiler.path={runtime.tools.xtensa-esp32-elf-gcc.path}/bin/
+compiler.sdk.path={runtime.platform.path}/tools/sdk/{build.mcu}
+compiler.prefix=xtensa-{build.mcu}-elf-
+compiler.c.cmd={compiler.prefix}gcc
+compiler.cpp.cmd={compiler.prefix}g++
+compiler.c.elf.cmd={compiler.prefix}g++
+
+compiler.cpreprocessor.flags.esp32=-DESP_PLATFORM "-DIDF_VER=\"v4.4.6\"" -DHAVE_CONFIG_H "-I{compiler.sdk.path}/include/esp_common/include" "-I{compiler.sdk.path}/include/freertos/include"
+compiler.c.flags.esp32=-mlongcalls -ffunction-sections -fdata-sections -std=gnu99
+compiler.cpp.flags.esp32=-mlongcalls -ffunction-sections -fdata-sections -std=gnu++11 -fexceptions
+compiler.c.elf.flags.esp32=-T esp32.rom.ld -T memory.ld -mlongcalls -Wl,--cref -Wl,--gc-sections -u esp_app_desc -u call_user_start_cpu0
+compiler.c.elf.libs.esp32=-lfoo -lgcc -lstdc++
+
+compiler.cpreprocessor.flags={compiler.cpreprocessor.flags.{build.mcu}} "-I{compiler.sdk.path}/{build.memory_type}/include"
+compiler.c.flags={compiler.c.flags.{build.mcu}} -w -Os
+compiler.cpp.flags={compiler.cpp.flags.{build.mcu}} -w -Os
+compiler.c.elf.flags={compiler.c.elf.flags.{build.mcu}}
+compiler.c.elf.libs={compiler.c.elf.libs.{build.mcu}}
+compiler.c.elf.extra_flags=
+
+build.memory_type={build.boot}_qspi
+
+recipe.c.o.pattern="{compiler.path}{compiler.c.cmd}" {compiler.cpreprocessor.flags} {compiler.c.flags} -DF_CPU={build.f_cpu} -DARDUINO={runtime.ide.version} -DARDUINO_{build.board} -DARDUINO_ARCH_{build.arch} "-DARDUINO_BOARD=\"{build.board}\"" "-DARDUINO_VARIANT=\"{build.variant}\"" {build.extra_flags} {includes} "{source_file}" -o "{object_file}"
+recipe.cpp.o.pattern="{compiler.path}{compiler.cpp.cmd}" {compiler.cpreprocessor.flags} {compiler.cpp.flags} -DF_CPU={build.f_cpu} -DARDUINO={runtime.ide.version} -DARDUINO_{build.board} -DARDUINO_ARCH_{build.arch} "-DARDUINO_BOARD=\"{build.board}\"" "-DARDUINO_VARIANT=\"{build.variant}\"" {build.extra_flags} {includes} "{source_file}" -o "{object_file}"
+recipe.c.combine.pattern="{compiler.path}{compiler.c.elf.cmd}" "-L{compiler.sdk.path}/lib" "-L{compiler.sdk.path}/ld" "-L{compiler.sdk.path}/{build.memory_type}" {compiler.c.elf.flags} {compiler.c.elf.extra_flags} -Wl,--start-group {object_files} "{archive_file_path}" {compiler.c.elf.libs} -Wl,--end-group -Wl,-EL -o "{build.path}/{build.project_name}.elf"

@@ -414,32 +414,75 @@ type libToken struct {
 	raw string
 }
 
+// searchDirs extracts a token stream's -L options (the library and linker-script search
+// directories, relative to the core), in order, without duplicates.
+func (c *core) searchDirs(tokens []string) []string {
+	var dirs []string
+	seen := map[string]bool{}
+	for i := 0; i < len(tokens); i++ {
+		if !strings.HasPrefix(tokens[i], "-L") {
+			continue
+		}
+		dir := tokens[i][2:]
+		if dir == "" && i+1 < len(tokens) {
+			i++
+			dir = tokens[i]
+		}
+		if dir == "" {
+			continue
+		}
+		dir = c.rel(dir)
+		if !seen[dir] {
+			seen[dir] = true
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
 // linkFlags walks the tokens of the combine recipe's flags (compiler.c.elf.flags and
 // compiler.c.elf.extra_flags, response files expanded) against the -L search path and
 // returns the linkopts, the linker scripts the -T options name (relative, in flag order)
 // and the libs sequence of the recipe's link group: its -l options resolved to the
 // prebuilt SDK libraries where it could, kept as flags where it could not.
+//
+// The -L search path starts with the -L options of recipe.c.combine.pattern itself: a
+// 2.x core (arduino-esp32 2.0.14) names the SDK lib, ld and memory-type directories only
+// there (`-L{compiler.sdk.path}/lib -L{compiler.sdk.path}/ld
+// -L{compiler.sdk.path}/{build.memory_type}`), while its chip-suffixed
+// compiler.c.elf.flags carry the -T and -l names bare. Cores that keep the -L options in
+// compiler.c.elf.flags instead (1.x, the fixture forms) resolve the same way — the
+// recipe repeats those directories.
 func (c *core) linkFlags() (linkopts, ldScripts []string, libs []sdkLib, libTokens []libToken, err error) {
-	line := c.prop("compiler.c.elf.flags")
-	if extra, ok := c.get("compiler.c.elf.extra_flags"); ok && extra != "" {
-		line += " " + extra
+	var searchDirs []string
+	for _, source := range []string{
+		c.prop("recipe.c.combine.pattern"),
+		c.prop("compiler.c.elf.flags"),
+	} {
+		tokens, err := c.flagTokens(source, 0)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		searchDirs = append(searchDirs, c.searchDirs(tokens)...)
 	}
-	tokens, err := c.flagTokens(line, 0)
+	if extra, ok := c.get("compiler.c.elf.extra_flags"); ok && extra != "" {
+		tokens, err := c.flagTokens(extra, 0)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+		searchDirs = append(searchDirs, c.searchDirs(tokens)...)
+	}
+	tokens, err := c.flagTokens(c.prop("compiler.c.elf.flags"), 0)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
-	var searchDirs []string
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
 		switch {
 		case strings.HasPrefix(token, "-L"):
-			dir := token[2:]
-			if dir == "" && i+1 < len(tokens) {
+			// Already collected into searchDirs above.
+			if token == "-L" {
 				i++
-				dir = tokens[i]
-			}
-			if dir != "" {
-				searchDirs = append(searchDirs, c.rel(dir))
 			}
 		case strings.HasPrefix(token, "-T"):
 			name := token[2:]

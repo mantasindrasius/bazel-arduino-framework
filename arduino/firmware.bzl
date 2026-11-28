@@ -93,6 +93,34 @@ def _elf2image(ctx, esptool, chip, elf, outputs, split_irom):
         progress_message = "esptool elf2image %s: %s" % (chip, elf.short_path),
     )
 
+def _bootloader_image(ctx, bootloader):
+    """The bootloader as an esptool image.
+
+A 1.x core ships the bootloader already converted (a .bin); a 2.x core (arduino-esp32
+2.0.14) ships only the ELF, and its own build converts it with `esptool elf2image`
+(platform.txt's `recipe.hooks.prebuild.4.pattern`, with the flash parameters of the
+build). The ELF is recognized by its name and converted here, with the rule's flash
+mode/frequency/size — exactly the hook's invocation.
+    """
+    if not bootloader.basename.endswith(".elf"):
+        return bootloader
+    image = ctx.actions.declare_file(ctx.label.name + "_bootloader.bin")
+    args = ctx.actions.args()
+    args.add("--chip", ctx.attr.chip)
+    args.add("elf2image")
+    _esptool_flash_args(args, ctx.attr.flash_mode, ctx.attr.flash_freq, ctx.attr.flash_size)
+    args.add("--output", image.path)
+    args.add(bootloader.path)
+    ctx.actions.run(
+        inputs = [bootloader],
+        outputs = [image],
+        executable = ctx.executable._esptool,
+        arguments = [args],
+        mnemonic = "EsptoolBootloaderElf2Image",
+        progress_message = "esptool elf2image bootloader: %s" % bootloader.short_path,
+    )
+    return image
+
 def _firmware_esp32(ctx, elf):
     """The ESP32 image: esptool elf2image, then the merged classic flash image."""
     esptool = ctx.executable._esptool
@@ -124,15 +152,19 @@ def _firmware_esp32(ctx, elf):
     args.add("merge-bin")
     args.add("--output", merged.path)
     _esptool_flash_args(args, ctx.attr.flash_mode, ctx.attr.flash_freq, ctx.attr.flash_size)
+    pieces = {
+        "bootloader": _bootloader_image(ctx, bootloader),
+        "boot_app0": boot_app0,
+    }
     for offset, attr in _ESP32_OFFSETS:
         if attr == "app":
             args.add(offset, app.path)
         elif attr == "partitions":
             args.add(offset, partitions_bin.path)
         else:
-            args.add(offset, _single_file(ctx, attr).path)
+            args.add(offset, pieces[attr].path)
     ctx.actions.run(
-        inputs = [bootloader, partitions_bin, boot_app0, app],
+        inputs = [pieces["bootloader"], partitions_bin, boot_app0, app],
         outputs = [merged],
         executable = esptool,
         arguments = [args],
@@ -201,7 +233,7 @@ file is stored at the offsets elf2bin.py's add_crc writes it to.""",
     attrs = {
         "binary": attr.label(mandatory = True, allow_single_file = True, doc = "The sketch ELF (e.g. a cc_target_binary)."),
         "chip": attr.string(default = "esp32", values = CHIPS),
-        "bootloader": attr.label(allow_single_file = True, doc = "esp32: the core's bootloader .bin for the flash mode/frequency."),
+        "bootloader": attr.label(allow_single_file = True, doc = "esp32: the core's bootloader .bin for the flash mode/frequency, or the ELF a 2.x core ships (converted with esptool elf2image)."),
         "partitions_csv": attr.label(allow_single_file = True, doc = "esp32: the partition table CSV (e.g. tools/partitions/default.csv)."),
         "eboot": attr.label(allow_single_file = True, doc = "esp8266: the core's bootloaders/eboot/eboot.elf, placed at 0x0."),
         "boot_app0": attr.label(allow_single_file = True, doc = "esp32: tools/partitions/boot_app0.bin."),

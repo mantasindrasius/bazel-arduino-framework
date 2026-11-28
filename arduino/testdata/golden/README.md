@@ -9,6 +9,7 @@ each `*.target.txt` is the matching `cc.target` snippet. They define the output 
 | `core_1x_esp32_min_spiffs.BUILD` | `core_1x` | `esp32` | `PartitionScheme=min_spiffs` (not the first option) |
 | `core_1x_boardA.BUILD`, `core_1x_boardB.BUILD` | `core_1x` | `boardA` / `boardB` | — (both use `variants/shared_variant`) |
 | `core_2x_esp32.BUILD`, `.target.txt` | `testdata/core_2x` (2.x layout, 2.0.14: flags inline in platform.txt as chip keys `….esp32`, `build.memory_type = {build.boot}_qspi` → `dio_qspi`) | `esp32` | none set → `PartitionScheme=default` |
+| `core_2x_recipe_esp32.BUILD`, `.target.txt` | `testdata/core_2x_recipe` (2.x with the `-L` search directories only in `recipe.c.combine.pattern`, as arduino-esp32 2.0.14 ships — the chip-suffixed `compiler.c.elf.flags` carry the `-T`/`-l` names bare) | `esp32` | none set → `PartitionScheme=default` |
 | `core_3x_esp32.BUILD`, `.target.txt` | `testdata/core_3x` (3.x layout, `@{compiler.sdk.path}/flags/*` response files) | `esp32` | none set → `PartitionScheme=default` |
 
 ## The BUILD file
@@ -44,6 +45,10 @@ each `*.target.txt` is the matching `cc.target` snippet. They define the output 
    its reverse each leave members undefined); `alwayslink = True` (the core's startup code is
    reached only from the linker scripts).
 6. **One `cc_library` per `libraries/<name>`** (bundled libraries), `src/` layout, depending on `:core`.
+7. **`exports_files`** — `boards.txt` and `platform.txt` (the core's own build description, for
+   the tools and tests that read it) and the firmware inputs: the partition tables and
+   `boot_app0.bin` of `tools/partitions`, the prebuilt bootloaders of the SDK's `bin` directory
+   (`bootloader_*.bin` or `bootloader_*.elf`) — what consumers pass to `arduino_project`.
 
 All paths are relative to the core repository; nothing names `external/…`.
 
