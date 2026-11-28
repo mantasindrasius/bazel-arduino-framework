@@ -13,13 +13,17 @@ alias(
 
 go_library(
     name = "boardgen",
-    srcs = ["boardgen/boardgen.go"],
+    srcs = ["boardgen/boardgen.go", "boardgen/render.go"],
     importpath = "github.com/mantasindrasius/bazel-cc-hermetic/arduino/boardgen",
     deps = [
         "@com_github_arduino_go_paths_helper//:go-paths-helper",
         "@com_github_arduino_go_properties_orderedmap//:go-properties-orderedmap",
     ],
 )
+
+load(":arduino_library_test.bzl", "arduino_library_test")
+
+arduino_library_test(name = "arduino_library_test")
 
 _TESTDATA = glob(["testdata/**"])
 
