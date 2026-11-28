@@ -1,0 +1,8 @@
+load("@rules_go//go:def.bzl", "go_binary")
+
+go_binary(
+    name = "elf2bin",
+    srcs = ["main.go"],
+    visibility = ["//arduino:__subpackages__"],
+    deps = ["//arduino/elf2bin"],
+)
