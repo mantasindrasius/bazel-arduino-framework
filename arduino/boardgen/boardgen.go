@@ -406,18 +406,27 @@ type sdkLib struct {
 	archive string // the archive path relative to the core, e.g. "tools/sdk/lib/libfoo.a"
 }
 
+// libToken is one token of compiler.c.elf.libs in recipe order: a prebuilt SDK library
+// the -L search path resolved inside the core, or a flag kept as a link option (the
+// -lgcc and -lstdc++ the core does not ship).
+type libToken struct {
+	lib *sdkLib
+	raw string
+}
+
 // linkFlags walks the tokens of the combine recipe's flags (compiler.c.elf.flags and
 // compiler.c.elf.extra_flags, response files expanded) against the -L search path and
 // returns the linkopts, the linker scripts the -T options name (relative, in flag order)
-// and the prebuilt libraries the -l options resolve to inside the core.
-func (c *core) linkFlags() (linkopts, ldScripts []string, libs []sdkLib, err error) {
+// and the libs sequence of the recipe's link group: its -l options resolved to the
+// prebuilt SDK libraries where it could, kept as flags where it could not.
+func (c *core) linkFlags() (linkopts, ldScripts []string, libs []sdkLib, libTokens []libToken, err error) {
 	line := c.prop("compiler.c.elf.flags")
 	if extra, ok := c.get("compiler.c.elf.extra_flags"); ok && extra != "" {
 		line += " " + extra
 	}
 	tokens, err := c.flagTokens(line, 0)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	var searchDirs []string
 	for i := 0; i < len(tokens); i++ {
@@ -465,22 +474,27 @@ func (c *core) linkFlags() (linkopts, ldScripts []string, libs []sdkLib, err err
 	libsLine := c.prop("compiler.c.elf.libs")
 	libsTokens, err := c.flagTokens(libsLine, 0)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
+	seen := map[string]bool{} // a -l resolved twice is one library
 	for _, token := range libsTokens {
 		name, ok := strings.CutPrefix(token, "-l")
 		if !ok || name == "" {
-			linkopts = append(linkopts, token)
+			libTokens = append(libTokens, libToken{raw: token})
 			continue
 		}
 		archive := c.resolveIn(searchDirs, "lib"+name+".a")
 		if archive == "" {
-			linkopts = append(linkopts, token)
+			libTokens = append(libTokens, libToken{raw: token})
 			continue
 		}
-		libs = append(libs, sdkLib{name: name, archive: archive})
+		if !seen[name] {
+			seen[name] = true
+			libs = append(libs, sdkLib{name: name, archive: archive})
+		}
+		libTokens = append(libTokens, libToken{lib: &sdkLib{name: name, archive: archive}})
 	}
-	return linkopts, ldScripts, libs, nil
+	return linkopts, ldScripts, libs, libTokens, nil
 }
 
 // resolveIn returns name found in one of the directories (relative to the core), or ""

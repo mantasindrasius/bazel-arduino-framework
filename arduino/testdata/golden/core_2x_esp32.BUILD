@@ -25,6 +25,13 @@ filegroup(
     ],
 )
 
+filegroup(
+    name = "sdk_libs",
+    srcs = [
+        "tools/sdk/esp32/lib/libfoo.a",
+    ],
+)
+
 cc_library(
     name = "core",
     srcs = glob([
@@ -47,7 +54,11 @@ cc_library(
             "**/*.cpp",
         ],
     ),
-    additional_linker_inputs = [":ld_scripts"],
+    data = [
+        ":sdk_libs",
+        "tools/sdk/esp32/ld/esp32.rom.ld",
+        "tools/sdk/esp32/ld/memory.ld",
+    ],
     defines = [
         "ESP_PLATFORM",
         "IDF_VER=\\\"v4.4.6\\\"",
@@ -76,8 +87,11 @@ cc_library(
         "-Wl,--gc-sections",
         "-Wl,-u,esp_app_desc",
         "-Wl,-u,call_user_start_cpu0",
+        "-Wl,--start-group",
+        "$(locations :sdk_libs)",
         "-lgcc",
         "-lstdc++",
+        "-Wl,--end-group",
     ],
     alwayslink = True,
     deps = [

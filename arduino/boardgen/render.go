@@ -42,7 +42,7 @@ func (c *core) renderBuildFile() (string, error) {
 
 	includes := append([]string{"cores/" + coreName, "variants/" + variant}, cpIncludes...)
 
-	linkopts, ldScripts, libs, err := c.linkFlags()
+	linkopts, ldScripts, libs, libTokens, err := c.linkFlags()
 	if err != nil {
 		return "", err
 	}
@@ -78,6 +78,28 @@ func (c *core) renderBuildFile() (string, error) {
 	}
 	b.WriteString("    ],\n)\n\n")
 
+	// The prebuilt SDK libraries as one filegroup: the link group of the combine recipe
+	// (recipe.c.combine.pattern wraps {compiler.c.elf.libs} in -Wl,--start-group /
+	// -Wl,--end-group — the ESP-IDF libraries are circular and no single-pass archive
+	// order resolves a cycle) carries them with $(locations :sdk_libs) after the -u
+	// anchors, where the linker can close the cycle.
+	sdkArchivePaths := make([]string, 0, len(libs))
+	seenArchives := map[string]bool{}
+	for _, lib := range libs {
+		if !seenArchives[lib.archive] {
+			seenArchives[lib.archive] = true
+			sdkArchivePaths = append(sdkArchivePaths, lib.archive)
+		}
+	}
+	sort.Strings(sdkArchivePaths)
+	if len(sdkArchivePaths) > 0 {
+		b.WriteString("filegroup(\n    name = \"sdk_libs\",\n    srcs = [\n")
+		for _, archive := range sdkArchivePaths {
+			fmt.Fprintf(b, "        \"%s\",\n", strLit(archive))
+		}
+		b.WriteString("    ],\n)\n\n")
+	}
+
 	// The SDK headers: the compiler's SDK tree, and the per-memory-type SDK tree of a
 	// 2.x/3.x core.
 	sdkHdrs := []string{sdkPath + "/include/**/*.h"}
@@ -109,9 +131,18 @@ func (c *core) renderBuildFile() (string, error) {
             "**/*.cpp",
         ],
     ),
-    additional_linker_inputs = [":ld_scripts"],
-    defines = [
+    data = [
 `, variant)
+	// The declared prerequisites the linkopts' $(locations) and $(execpath)
+	// expressions need: the SDK archives through the filegroup, the linker
+	// scripts as the raw file paths the -T options name.
+	if len(sdkArchivePaths) > 0 {
+		b.WriteString("        \":sdk_libs\",\n")
+	}
+	for _, script := range sortedScripts {
+		fmt.Fprintf(b, "        \"%s\",\n", strLit(script))
+	}
+	b.WriteString("    ],\n    defines = [\n")
 	for _, define := range defines {
 		fmt.Fprintf(b, "        \"%s\",\n", strLit(define))
 	}
@@ -123,6 +154,22 @@ func (c *core) renderBuildFile() (string, error) {
 	for _, linkopt := range linkopts {
 		fmt.Fprintf(b, "        \"%s\",\n", strLit(linkopt))
 	}
+	// The recipe's link group around the SDK libraries: the archives join it through
+	// $(locations :sdk_libs) at the position of the first resolved -l, the flags the
+	// core does not ship (-lgcc, -lstdc++) keep their recipe positions.
+	b.WriteString("        \"-Wl,--start-group\",\n")
+	groupBlobEmitted := false
+	for _, token := range libTokens {
+		if token.lib != nil {
+			if !groupBlobEmitted && len(sdkArchivePaths) > 0 {
+				b.WriteString("        \"$(locations :sdk_libs)\",\n")
+				groupBlobEmitted = true
+			}
+			continue
+		}
+		fmt.Fprintf(b, "        \"%s\",\n", strLit(token.raw))
+	}
+	b.WriteString("        \"-Wl,--end-group\",\n")
 	b.WriteString("    ],\n    alwayslink = True,\n    deps = [\n")
 	for _, lib := range libs {
 		fmt.Fprintf(b, "        \":sdk_%s\",\n", lib.name)

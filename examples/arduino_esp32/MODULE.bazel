@@ -81,10 +81,8 @@ http_archive(
 )
 
 # The same core, wired by the BUILD file board_gen generated from its boards.txt and
-# platform.txt (checked in as esp32_core.generated.BUILD). Building a sketch against it
-# is blocked on the generated BUILD format decision — see
-# docs/deferred-answers/2026-11-28-arduino-n2-generated-core-build-format.md — for now
-# the up-to-date test below keeps the checked-in output in sync with the tool.
+# platform.txt (checked in as esp32_core.generated.BUILD): the generated core must build
+# the same sketch as the hand-written one.
 http_archive(
     name = "esp32_core_generated",
     build_file = "//:esp32_core.generated.BUILD",

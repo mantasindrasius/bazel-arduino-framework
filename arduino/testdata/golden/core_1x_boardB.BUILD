@@ -23,6 +23,13 @@ filegroup(
     ],
 )
 
+filegroup(
+    name = "sdk_libs",
+    srcs = [
+        "tools/sdk/lib/libfoo.a",
+    ],
+)
+
 cc_library(
     name = "core",
     srcs = glob([
@@ -44,7 +51,11 @@ cc_library(
             "**/*.cpp",
         ],
     ),
-    additional_linker_inputs = [":ld_scripts"],
+    data = [
+        ":sdk_libs",
+        "tools/sdk/ld/esp32.rom.ld",
+        "tools/sdk/ld/esp32_out.ld",
+    ],
     defines = [
         "ESP_PLATFORM",
         "MBEDTLS_CONFIG_FILE=\\\"mbedtls/esp_config.h\\\"",
@@ -72,8 +83,11 @@ cc_library(
         "-Wl,--gc-sections",
         "-Wl,-static",
         "-Wl,--undefined=uxTopUsedPriority",
+        "-Wl,--start-group",
         "-lgcc",
+        "$(locations :sdk_libs)",
         "-lstdc++",
+        "-Wl,--end-group",
     ],
     alwayslink = True,
     deps = [

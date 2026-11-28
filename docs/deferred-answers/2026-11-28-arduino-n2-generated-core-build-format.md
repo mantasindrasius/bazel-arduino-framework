@@ -4,7 +4,8 @@
 **Source:** `docs/1-WIP/2026-11-28-arduino-n2-arduino-board-generator.md` (PR #15, stack `#arduino` node 2/5)
 **Asked by:** `/green` row 3 — `#yolo` n2 worktree
 **Touches:** `arduino/testdata/golden/*`, `arduino/boardgen/render.go`, `examples/arduino_esp32/`
-**Status:** Awaiting supervisor
+**Status:** Awaiting review
+**Decision:** Refined → a) — the hand-written `esp32_core.BUILD` mechanics (raw ld scripts in `data`, an `sdk_libs` filegroup, the recipe's link group around `$(locations :sdk_libs)`); implemented in this change, goldens regenerated with the tool
 
 ## Question
 
@@ -50,20 +51,35 @@ implemented. Which shape should the format take?
 order-independent; not implemented, because implementing it means regenerating the golden
 files, which this run was forbidden to touch.
 
+## Supervisor review
+
+**Decision:** Refined → a). **Reviewed by:** /yolo-pr-stack orchestrator, 2026-11-28.
+- b) is rejected: `alwayslink = True` on every SDK `cc_import` force-links every object of every ESP-IDF archive (whole-archive). That defeats dead-code elimination on a flash/IRAM-limited target and risks duplicate definitions where IDF archives carry alternative or weak implementations. It is also not what the core's own recipe does.
+- a) is chosen: it is what `recipe.c.combine.pattern` does (`-Wl,--start-group {compiler.c.elf.libs} -Wl,--end-group`), and it is proven by the hand-written `esp32_core.BUILD`. Put the raw ld-script paths in `data`, add an `sdk_libs` filegroup, and wrap `$(locations :sdk_libs)` in `-Wl,--start-group … -Wl,--end-group` in the linkopts. The `cc_import`s may stay only if they do not put the archives on the link line a second time outside the group. If they do, remove them.
+- The 'do not change the goldens' constraint is lifted for this change only. Regenerate all seven golden files and `esp32_core.generated.BUILD` with board_gen itself; never hand-edit them. Update `arduino/testdata/golden/README.md` to describe the new shape. n4 (2.x) and n5 (ESP8266) use the same renderer, so keep the group generic and driven by the platform recipe, not specific to ESP32.
+- Then finish the TODO `docs/todo/2026-11-28-arduino-n2-generated-core-example-wiring.md`: add `blink_generated` and `//:generated_core_elf_test`. Delete the TODO record when it is done. Close row 3 ✅.
+
 ## What was built on it
 
-Nothing yet — the blocked work is recorded in
-`docs/todo/2026-11-28-arduino-n2-generated-core-example-wiring.md`. What exists
-independently of the answer (commit `4199db8` and the example wiring commit):
+The refined pick (a), in this change:
 
-- `arduino/boardgen` (Generate/ListBoards) produces the golden-format output; all 6 red
-  `go_test`s plus the `arduino_library` test pass against it.
-- `examples/arduino_esp32/esp32_core.generated.BUILD` — the tool's real output for 1.0.6
-  board `esp32`, checked in **in the golden shape** (it does not analyze yet; see the
-  TODO).
-- `//:generated_core_up_to_date_test` — re-runs `board_gen` with the recorded arguments
-  and diffs against the checked-in file; passes, and will keep pinning the output
-  whatever shape the supervisor picks (the checked-in file is regenerated with the tool).
+- `arduino/boardgen/render.go` — `:core` carries `data` (the `:sdk_libs` filegroup and the
+  raw ld-script paths) and the recipe's link group: `-Wl,--start-group`, the unresolved
+  `-l`s at their recipe positions with `$(locations :sdk_libs)` at the first resolved one,
+  `-Wl,--end-group` after the `-u` anchors, exactly where the hand-written
+  `esp32_core.BUILD` puts it. The `cc_import`s stay as deps of `:core`, as in the
+  hand-written BUILD, where the same double listing (deps, then the group) is proven
+  harmless — and they are what puts the archive files into the consumers' link actions.
+- `arduino/testdata/golden/*` — all seven golden files regenerated with `board_gen` itself
+  (no hand edits); `README.md` describes the new shape (items 4–5).
+- `examples/arduino_esp32/esp32_core.generated.BUILD` — regenerated with the tool; the
+  `blink_generated`/`blink_generated_esp32` targets and `//:generated_core_elf_test`
+  (Xtensa + `app_main`/`_Z5setupv`/`_Z4loopv`) landed; the generated core links the sketch
+  that the hand-written core links.
+- `docs/todo/2026-11-28-arduino-n2-generated-core-example-wiring.md` — deleted, done.
+- Tests pinning the behaviour: `//arduino:board_gen_{1x,2x,3x,menu,shared_variant,list}_test`
+  (golden text), `examples/arduino_esp32//:generated_core_{elf,up_to_date}_test`
+  (link + symbols; regeneration diff).
 
 ## To override
 

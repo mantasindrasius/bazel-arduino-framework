@@ -17,21 +17,33 @@ each `*.target.txt` is the matching `cc.target` snippet. They define the output 
    menu, chosen or defaulted, in `boards.txt` order), the core's `name version`, and the board
    properties other rules need (`build.partitions`, used by `arduino_firmware`).
 2. **`cc_import`** — one per prebuilt library a `-l<name>` in the link recipe resolves to inside the
-   core (searched in the recipe's `-L` directories, in order); named `sdk_<name>`. `-l` options that
-   do not resolve inside the core (`-lgcc`, `-lstdc++`) stay as link options.
+   core (searched in the recipe's `-L` directories, in order, deduplicated by name); named
+   `sdk_<name>`. They stay deps of `:core`, so the archives are real inputs of the link actions of
+   everything that depends on the core. `-l` options that do not resolve inside the core (`-lgcc`,
+   `-lstdc++`) stay as link options.
 3. **`:ld_scripts`** — every linker script a `-T` names, resolved through the recipe's `-L`
    directories; sorted by path.
-4. **`:core`** — `cores/<build.core>` and `variants/<build.variant>` sources (`*.S`, `*.c`, `*.cpp`)
+4. **`:sdk_libs`** — the resolved SDK archives as one filegroup, sorted by path. This is what the
+   recipe's link group carries (see `:core`'s `linkopts`).
+5. **`:core`** — `cores/<build.core>` and `variants/<build.variant>` sources (`*.S`, `*.c`, `*.cpp`)
    and headers; the SDK headers; `defines` in recipe order: `compiler.cpreprocessor.flags` `-D`s
    (chip-key values `….{build.mcu}` resolved in 2.x, response files expanded in 3.x), then `F_CPU`, `ARDUINO` (`runtime.ide.version`, fixed at `10607` as
    arduino-cli does), `ARDUINO_<build.board>`, `ARDUINO_ARCH_<build.arch>` (`build.arch` is the
    upper-cased `build.mcu`), `ARDUINO_BOARD`, `ARDUINO_VARIANT`, then `build.extra_flags` `-D`s;
    `includes`: the core, the variant, then the recipe's `-I` / `-iprefix`+`-iwithprefixbefore`
-   directories in order; `linkopts`: `compiler.c.elf.flags` and `compiler.c.elf.libs` with `-L`
+   directories in order; `data`: the `:sdk_libs` filegroup and the linker scripts as raw paths —
+   the declared prerequisites the linkopts' `$(locations)` and `$(execpath)` expressions need (a
+   filegroup label does not satisfy Bazel's check for a file label);
+   `linkopts`: `compiler.c.elf.flags` with `-L`
    dropped (directories are resolved at generation time), `-T <script>` →
-   `-T$(execpath <path>)`, `-u <sym>` → `-Wl,-u,<sym>`, resolved `-l`s replaced by the `cc_import`
-   deps; `alwayslink = True` (the core's startup code is reached only from the linker scripts).
-5. **One `cc_library` per `libraries/<name>`** (bundled libraries), `src/` layout, depending on `:core`.
+   `-T$(execpath <path>)`, `-u <sym>` → `-Wl,-u,<sym>`, then the recipe's
+   link group around `compiler.c.elf.libs`: `-Wl,--start-group`, the unresolved `-l`s at their
+   positions with `$(locations :sdk_libs)` at the first resolved one, `-Wl,--end-group` — the
+   group is what `recipe.c.combine.pattern` wraps around `{compiler.c.elf.libs}`: the ESP-IDF
+   libraries are circular, and no single-pass archive order resolves a cycle (the recipe order and
+   its reverse each leave members undefined); `alwayslink = True` (the core's startup code is
+   reached only from the linker scripts).
+6. **One `cc_library` per `libraries/<name>`** (bundled libraries), `src/` layout, depending on `:core`.
 
 All paths are relative to the core repository; nothing names `external/…`.
 
