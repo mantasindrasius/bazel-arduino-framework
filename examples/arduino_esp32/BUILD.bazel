@@ -48,9 +48,9 @@ sh_test(
     srcs = ["tests/elf_symbols.sh"],
     args = [
         "$(rootpath :blink_esp32)",
-        "setup",
-        "loop",
         "app_main",
+        "_Z5setupv",  # setup(), mangled: the sketch is C++
+        "_Z4loopv",  # loop()
     ],
     data = [":blink_esp32"],
 )
