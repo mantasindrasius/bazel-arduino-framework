@@ -1,0 +1,4 @@
+# Separate Bazel workspaces: each has its own MODULE.bazel and is run by tests/run_examples.sh
+# or tests/extension_errors_test.sh, never as part of the root module's //...
+examples
+tests/fixtures
