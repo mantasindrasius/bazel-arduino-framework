@@ -7,7 +7,10 @@ Arduino libraries. `board_gen` reads a core's `boards.txt` and `platform.txt`
 exactly as arduino-cli does and writes the core's `BUILD` file plus the
 matching `cc.target` flags, for any board id and any menu option, in the 1.x,
 2.x and 3.x core layouts. `arduino_library` wraps a third-party library as a
-`cc_library` following the Arduino library layout. The generation is a tool
+`cc_library` following the Arduino library layout. `arduino_firmware` turns a
+sketch ELF into a flashable image with a hermetic esptool, and the thin
+`arduino_project` macro gives a sketch one target that expands to the ELF, the
+image and runnable serial-upload and OTA targets. The generation is a tool
 the developer runs, not a repository rule: its output is reviewed and checked
 in, so builds never parse Arduino files.
 
@@ -100,6 +103,53 @@ resolved prebuilt SDK library, and one `cc_library` per bundled
   `build_file_content`), layout detected as above; `deps` names other
   libraries and the core (`@<core>//:core`).
 
+### Firmware, flashing and OTA
+
+- `arduino_firmware(name, binary, chip = "esp32", bootloader,
+  partitions_csv, boot_app0, eboot, flash_mode = "dio", flash_freq = "40m",
+  flash_size = "4MB", merge = True)` — turns a sketch ELF
+  (`binary`, e.g. a `cc_target_binary`) into the flashable image
+  `<name>.bin`:
+  - **esp32**: `esptool elf2image --chip esp32` writes the app image, then
+    `esptool merge-bin` assembles the classic flash image — the bootloader at
+    0x1000, the partition table built from `partitions_csv` by the Go
+    `gen_esp32part` at 0x8000, `boot_app0` at 0xe000 and the app at 0x10000.
+    `merge = False` yields the app image alone (what OTA sends).
+  - **esp8266**: no Python. The core's `tools/elf2bin.py` is not used; the
+    image is assembled by the Go `elf2bin` tool from esptool's own
+    `elf2image --chip esp8266` outputs (a version-1 image) in the layout
+    `elf2bin.py` produces: the `eboot` bootloader image at 0x0, the app image
+    at 0x1000 with `.irom0.text` first (its load address maps to its flash
+    offset), and the eboot CRC over the whole file.
+- `arduino_upload(name, firmware, chip = "esp32", offset = "0x0")` —
+  `bazel run :<name> -- --port <device> [--baud <n>]` flashes the image over
+  serial with the hermetic esptool (`offset` is 0x0 for a merged esp32 image
+  or an esp8266 image). Extra arguments go to esptool.
+- `arduino_ota(name, firmware)` — `bazel run :<name> -- --host <ip>
+  [--port 3232] [--password <p>]` uploads the app image over the network
+  (espota protocol; the client is the Go tool `//arduino/ota/cmd/arduino_ota`,
+  not `espota.py` — no Python on any host).
+- `arduino_project(name, srcs, target, core, chip = "esp32", deps, copts,
+  ld_scripts, bootloader, partitions_csv, boot_app0, flash_mode, flash_freq,
+  flash_size, …)` — a sketch as one thin target. It expands to plain,
+  individually usable targets:
+  - `<name>_sketch`: `cc_binary` of `srcs` + `core` + `deps` (any configuration)
+  - `<name>_elf`: `cc_target_binary(target = target)` — the ELF built with
+    that `cc.target`'s toolchain
+  - `<name>`: `arduino_firmware` — the flashable image `<name>.bin`
+  - `<name>_app`: `arduino_firmware(merge = False)` — the app image alone
+  - `<name>_upload`: `arduino_upload` of `<name>` (serial)
+  - `<name>_ota`: `arduino_ota` of `<name>_app` (network)
+
+  The other keyword arguments go to the sketch's `cc_binary`. `ld_scripts`
+  defaults to the core's own `ld_scripts` filegroup (a core's `linkopts` pass
+  the ESP-IDF linker scripts with `-T $(execpath …)`; a dep's `linkopts`
+  cannot add link inputs, so the sketch declares them).
+
+The esptool standalone binaries (v5.7.0, one `http_archive` per host:
+linux-x86_64, macos-aarch64, macos-x86_64, each pinned with `sha256`) are
+selected by the exec platform; a host downloads only its own archive.
+
 ### Module dependencies this feature adds
 
 `rules_go` and `gazelle` are public `bazel_dep`s of `bazel_cc_hermetic`;
@@ -143,6 +193,22 @@ cc_binary(
 )
 ```
 
+```starlark
+# BUILD.bazel — the same sketch as one thin target, flashable and uploadable:
+arduino_project(
+    name = "blink",
+    srcs = ["blink.cpp"],
+    target = "esp32",
+    core = "@esp32_core//:core",
+    bootloader = "@esp32_core//:tools/sdk/bin/bootloader_dio_40m.bin",
+    partitions_csv = "@esp32_core//:tools/partitions/default.csv",
+    boot_app0 = "@esp32_core//:tools/partitions/boot_app0.bin",
+)
+# bazel build :blink            → the flashable image blink.bin (merged, at 0x0)
+# bazel run :blink_upload -- --port /dev/ttyUSB0
+# bazel run :blink_ota -- --host 192.168.1.42
+```
+
 A worked example lives in [`examples/arduino_esp32`](../../examples/arduino_esp32):
 its `esp32_core.generated.BUILD` is checked in and an `sh_test` fails when it
 drifts from what the tool would write today.
@@ -171,6 +237,26 @@ drifts from what the tool would write today.
   — the checked-in generated BUILD matches what the tool writes today.
 - ✅ **Completed**: `//arduino:arduino_library_test` — both library layouts
   (1.5 `src/` and legacy flat) produce the right `srcs`/`hdrs`/`includes`.
+- ✅ **Completed**: `//arduino/parttool:parttool_test` — the Go
+  `gen_esp32part` reproduces the 1.0.6 core's `gen_esp32part.py` partition
+  tables (golden `.bin`s made by the core's own script).
+- ✅ **Completed**: `//arduino/ota:ota_test` — the OTA client completes the
+  espota handshake and transfer with an in-process fake device, including
+  password auth.
+- ✅ **Completed**: `examples/arduino_esp32//:firmware_image_test` — the
+  merged 1.0.6 sketch image is a valid ESP image (magic `0xE9`, segment
+  count, checksum) at the app offset 0x10000.
+- ✅ **Completed**: `examples/arduino_esp32//:firmware_layout_test` — the
+  merged image places bootloader (0x1000), partition table (0x8000),
+  `boot_app0` (0xe000, byte-for-byte the core's file) and app (0x10000).
+- ✅ **Completed**: `examples/arduino_esp32//:project_targets_test` —
+  `arduino_project` creates `<name>`, `<name>_elf`, `<name>_app`,
+  `<name>_upload`, `<name>_ota`, and the upload/OTA launchers are executable.
+- ✅ **Completed**: `examples/multi_toolchain//:shared_esp32_elf_test` /
+  `shared_esp32_links_shared_test` / `shared_esp32_image_test` — the ESP32
+  sketch built through `arduino_project` links the workspace's shared
+  `//lib:shared` (Xtensa ELF, the library's report string in the ELF, a valid
+  image at 0x10000).
 
 ### Hermeticity
 
@@ -184,8 +270,7 @@ drifts from what the tool would write today.
 
 - The generated `BUILD` file is checked in; a core version bump means
   re-running the tool (`generated_core_up_to_date_test` fails until then).
-- Firmware generation and upload are separate capabilities (later nodes of
-  the `#arduino` stack).
+- Real flashing (a physical board) is not tested in CI.
 
 ## Related Documentation
 
