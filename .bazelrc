@@ -1,1 +1,1 @@
-build --host_cxxopt="-std=c++14" --incompatible_enable_cc_toolchain_resolution
+common --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
