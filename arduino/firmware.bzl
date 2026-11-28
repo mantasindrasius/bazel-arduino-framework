@@ -46,48 +46,54 @@ def _esptool_flash_args(args, flash_mode, flash_freq, flash_size):
     args.add("--flash-freq", flash_freq)
     args.add("--flash-size", flash_size)
 
-def _elf2image(ctx, esptool, chip, elf, outputs, split_irom):
+def _elf2image(ctx, esptool, chip, elf, outputs):
     """Runs `esptool elf2image` over an ELF.
 
-    esp32: esptool writes the one file `--output` names. esp8266 (a version-1 image): the RAM
-    segments' image and the flash-resident IROM data come as two files, named by suffixing the
-    flash offset to the --output prefix, so they are moved to the names the rule declares.
+    esp32: esptool writes the one file `--output` names. esp8266 (a version-1 image): esptool
+    names every output after the flash offset it carries — the RAM segments' image at 0x00000,
+    and the flash-resident IROM data at its load offset (0x1010 for an Arduino sketch) — so the
+    files are moved to the names the rule declares (one output for an all-RAM ELF like eboot,
+    two when the IROM data is kept out of the RAM image).
     """
-    args = [
-        "--chip", chip,
-        "elf2image",
-        "--flash-mode", ctx.attr.flash_mode,
-        "--flash-freq", ctx.attr.flash_freq,
-        "--flash-size", ctx.attr.flash_size,
-    ]
-    if not split_irom:
-        args.extend(["--output", outputs[0].path])
-    else:
-        # The RAM segments' image is the offset-0 output; the other one is the IROM data.
-        prefix = outputs[0].dirname + "/" + ctx.label.name + "_elf2image"
-        args.extend(["--output", prefix])
-        command = "\"$1\" --chip \"$2\" \"$3\" --flash-mode \"$4\" --flash-freq \"$5\" --flash-size \"$6\" --output \"$7\" \"$8\"\n"
-        command += "for f in \"$7\"0x*.bin; do\n  case \"$f\" in\n"
-        command += "    *0x000000.bin) mv \"$f\" \"$9\" ;;\n"
-        command += "    *) mv \"$f\" \"${10}\" ;;\n"
-        command += "  esac\ndone\n"
-        args.extend([prefix, elf.path])
-        args.extend([output.path for output in outputs])
-        ctx.actions.run_shell(
+    if chip == "esp32":
+        args = [
+            "--chip", chip,
+            "elf2image",
+            "--flash-mode", ctx.attr.flash_mode,
+            "--flash-freq", ctx.attr.flash_freq,
+            "--flash-size", ctx.attr.flash_size,
+            "--output", outputs[0].path,
+            elf.path,
+        ]
+        ctx.actions.run(
             inputs = [elf],
             outputs = outputs,
-            tools = [esptool],
-            command = command,
+            executable = esptool,
             arguments = args,
             mnemonic = "EsptoolElf2Image",
             progress_message = "esptool elf2image %s: %s" % (chip, elf.short_path),
         )
         return
-    args.append(elf.path)
-    ctx.actions.run(
+    prefix = outputs[0].dirname + "/" + ctx.label.name + "_elf2image"
+    command = "\"$1\" --chip \"$2\" \"$3\" --flash-mode \"$4\" --flash-freq \"$5\" --flash-size \"$6\" --output \"$7\" \"$8\"\n"
+    command += "for f in \"$7\"0x*.bin; do\n  case \"$f\" in\n"
+    # esptool names the outputs after the flash offsets they carry: the RAM
+    # segments' image is the 0x00000 output, the IROM data the one at the
+    # sketch's load offset.
+    command += "    *0x00000.bin) mv \"$f\" \"$9\" ;;\n"
+    command += "    *) mv \"$f\" \"${10}\" ;;\n"
+    command += "  esac\ndone\n"
+    # run_shell's arguments land as $0, $1, ... — $0 is a placeholder, so the
+    # esptool path comes first and the plain values follow, in the order the
+    # command's $-references read them.
+    args = [esptool.path, chip, "elf2image",
+            ctx.attr.flash_mode, ctx.attr.flash_freq, ctx.attr.flash_size,
+            prefix, elf.path] + [output.path for output in outputs]
+    ctx.actions.run_shell(
         inputs = [elf],
         outputs = outputs,
-        executable = esptool,
+        tools = [esptool],
+        command = command,
         arguments = args,
         mnemonic = "EsptoolElf2Image",
         progress_message = "esptool elf2image %s: %s" % (chip, elf.short_path),
@@ -127,11 +133,11 @@ def _firmware_esp32(ctx, elf):
 
     if not ctx.attr.merge:
         app = ctx.actions.declare_file(ctx.label.name + ".bin")
-        _elf2image(ctx, esptool, "esp32", elf, [app], split_irom = False)
+        _elf2image(ctx, esptool, "esp32", elf, [app])
         return app
 
     app = ctx.actions.declare_file(ctx.label.name + "_app_raw.bin")
-    _elf2image(ctx, esptool, "esp32", elf, [app], split_irom = False)
+    _elf2image(ctx, esptool, "esp32", elf, [app])
 
     partitions = _required_file(ctx, "partitions_csv", "esp32")
     bootloader = _required_file(ctx, "bootloader", "esp32")
@@ -185,11 +191,11 @@ def _firmware_esp8266(ctx, elf):
     eboot = _required_file(ctx, "eboot", "esp8266")
 
     eboot_image = ctx.actions.declare_file(ctx.label.name + "_eboot_image.bin")
-    _elf2image(ctx, esptool, "esp8266", eboot, [eboot_image], split_irom = False)
+    _elf2image(ctx, esptool, "esp8266", eboot, [eboot_image])
 
     ram = ctx.actions.declare_file(ctx.label.name + "_ram.bin")
     irom = ctx.actions.declare_file(ctx.label.name + "_irom.bin")
-    _elf2image(ctx, esptool, "esp8266", elf, [ram, irom], split_irom = True)
+    _elf2image(ctx, esptool, "esp8266", elf, [ram, irom])
 
     out = ctx.actions.declare_file(ctx.label.name + ".bin")
     args = ctx.actions.args()
@@ -202,7 +208,7 @@ def _firmware_esp8266(ctx, elf):
         inputs = [eboot_image, ram, irom, elf],
         outputs = [out],
         executable = ctx.executable._elf2bin,
-        arguments = args,
+        arguments = [args],
         mnemonic = "Elf2Bin",
         progress_message = "elf2bin: %s" % out.short_path,
     )
@@ -358,6 +364,7 @@ def arduino_project(
         bootloader = None,
         partitions_csv = None,
         boot_app0 = None,
+        eboot = None,
         flash_mode = "dio",
         flash_freq = "40m",
         flash_size = "4MB",
@@ -374,7 +381,8 @@ def arduino_project(
     The other keyword arguments go to the sketch's cc_binary (`tags` and `visibility` excepted:
     the sketch is tagged `manual` so a plain `//...` build never links it in the host
     configuration). `ld_scripts` defaults to the core's own `ld_scripts` filegroup — see
-    `_core_ld_scripts`.
+    `_core_ld_scripts`. `eboot` is the esp8266 bootloader (the core's
+    bootloaders/eboot/eboot.elf), the esp32 rules ignore it.
     """
     tags = ["manual"] + list(kwargs.pop("tags", []))
     visibility = kwargs.pop("visibility", None)
@@ -402,6 +410,7 @@ def arduino_project(
         bootloader = bootloader,
         partitions_csv = partitions_csv,
         boot_app0 = boot_app0,
+        eboot = eboot,
         flash_mode = flash_mode,
         flash_freq = flash_freq,
         flash_size = flash_size,
@@ -411,6 +420,7 @@ def arduino_project(
         name = name + "_app",
         binary = ":" + name + "_elf",
         chip = chip,
+        eboot = eboot,
         flash_mode = flash_mode,
         flash_freq = flash_freq,
         flash_size = flash_size,

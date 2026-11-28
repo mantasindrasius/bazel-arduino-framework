@@ -5,7 +5,7 @@ package(default_visibility = ["//visibility:public"])
 exports_files(["defs.bzl"])
 
 # bazel run @bazel_cc_hermetic//arduino:board_gen -- --core <dir> --board <id> \
-#     [--menu <menu>=<option> ...] [--list-boards] --out <file>
+#     [--menu <menu>=<option> ...] [--cc-target <name>] [--list-boards] --out <file>
 alias(
     name = "board_gen",
     actual = "//arduino/cmd/board_gen",
@@ -40,6 +40,7 @@ _TESTDATA = glob(["testdata/**"])
     "2x",
     "3x",
     "menu",
+    "prelink",
     "shared_variant",
     "list",
 ]]

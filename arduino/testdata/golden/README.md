@@ -30,9 +30,15 @@ each `*.target.txt` is the matching `cc.target` snippet. They define the output 
    and headers; the SDK headers; `defines` in recipe order: `compiler.cpreprocessor.flags` `-D`s
    (chip-key values `….{build.mcu}` resolved in 2.x, response files expanded in 3.x), then `F_CPU`, `ARDUINO` (`runtime.ide.version`, fixed at `10607` as
    arduino-cli does), `ARDUINO_<build.board>`, `ARDUINO_ARCH_<build.arch>` (`build.arch` is the
-   upper-cased `build.mcu`), `ARDUINO_BOARD`, `ARDUINO_VARIANT`, then `build.extra_flags` `-D`s;
+   upper-cased `build.mcu`), `ARDUINO_BOARD`, `ARDUINO_VARIANT`, then `build.extra_flags` `-D`s,
+   then the compile recipe's own `-D`s not already listed (the ESP8266 core compiles with
+   `-D{build.sdk}=1` and the lwip menu's flags);
    `includes`: the core, the variant, then the recipe's `-I` / `-iprefix`+`-iwithprefixbefore`
-   directories in order; `data`: the `:sdk_libs` filegroup and the linker scripts as raw paths —
+   directories in order (a directory the core does not ship is dropped); `hdrs`: every `.h` the
+   core ships, wherever it sits, plus the core's own `.c` sources (the compile of one source
+   does not receive the target's other sources, and the core includes them
+   — `umm_malloc.cpp` includes `umm_integrity.c`);
+   `data`: the `:sdk_libs` filegroup and the linker scripts as raw paths —
    the declared prerequisites the linkopts' `$(locations)` and `$(execpath)` expressions need (a
    filegroup label does not satisfy Bazel's check for a file label);
    `linkopts`: `compiler.c.elf.flags` with `-L`
@@ -48,9 +54,31 @@ each `*.target.txt` is the matching `cc.target` snippet. They define the output 
 7. **`exports_files`** — `boards.txt` and `platform.txt` (the core's own build description, for
    the tools and tests that read it) and the firmware inputs: the partition tables and
    `boot_app0.bin` of `tools/partitions`, the prebuilt bootloaders of the SDK's `bin` directory
-   (`bootloader_*.bin` or `bootloader_*.elf`) — what consumers pass to `arduino_project`.
+   (`bootloader_*.bin` or `bootloader_*.elf`), and the file `runtime.tools.eboot` names (the
+   ESP8266 core's eboot) — what consumers pass to `arduino_project`.
 
 All paths are relative to the core repository; nothing names `external/…`.
+
+## The prelink section (a core whose prelink hooks preprocess linker scripts)
+
+A core whose `recipe.hooks.linking.prelink.*` preprocess linker scripts with the toolchain's
+compiler (the ESP8266 core's `-CC -E -P` over `{build.flash_ld}` and
+`eagle.app.v6.common.ld.h`) carries, before `:core`:
+
+1. **`config_setting`s and the `prelink_tool` alias** — the preprocessor tool of the consumer's
+   `cc.target` (`--cc-target <name>`, required for such a core), selected per exec host from
+   the `@cc_toolchains` hub's `cc_tool`s; a host without an archive variant fails the select
+   with `no_match_error`.
+2. **One `prelink_ld` per prelink output** (`arduino/prelink.bzl`): runs the toolchain's
+   compiler (`gcc -CC -E -P`, the hook's flags), then rewrites the INCLUDE references the
+   generator could resolve — another prelink output (`:<name>`) or a file of the core — to the
+   file's actual path (a Bazel link action has neither the Arduino build directory nor the
+   combine recipe's -L search paths), and replaces the `*.cpp.o`-style object-name rules of
+   `eagle.app.v6.common.ld` with a wildcard that keeps the rule's own EXCLUDE_FILE objects and
+   the link's SDK and toolchain archives out of the flash (Bazel names its objects
+   `<basename>.o`, not `<source>.cpp.o`).
+3. **`:core`'s linkopts** carry the prelink output as `-T$(execpath :<name>)`; its `data` and
+   `:ld_scripts` carry the prelink outputs and every core file a rewritten INCLUDE names.
 
 ## The target snippet
 

@@ -13,7 +13,9 @@ func TestSharedVariantBoardsDiffer(t *testing.T) {
 	assertGolden(t, "core_1x_boardA.BUILD", a.BuildFile)
 	assertGolden(t, "core_1x_boardB.BUILD", b.BuildFile)
 	for _, res := range []Result{a, b} {
-		if !strings.Contains(res.BuildFile, `"variants/shared_variant/**"`) {
+		// The variant folder names the board's sources (the hdrs glob covers
+		// the whole core, so the variant appears in the srcs and includes).
+		if !strings.Contains(res.BuildFile, `"variants/shared_variant/**/*.c"`) {
 			t.Fatalf("both boards must use variants/shared_variant:\n%s", res.BuildFile)
 		}
 	}

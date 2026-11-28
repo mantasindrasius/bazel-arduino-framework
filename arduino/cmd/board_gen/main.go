@@ -34,6 +34,7 @@ func run() error {
 	menus := menuFlags{}
 	core := flag.String("core", "", "the extracted core package's directory (holds boards.txt and platform.txt)")
 	board := flag.String("board", "", "the boards.txt board id to generate for")
+	ccTarget := flag.String("cc-target", "", "the cc.target whose toolchain runs the core's prelink hooks (required when the core preprocesses linker scripts)")
 	listBoards := flag.Bool("list-boards", false, "list the boards of --core instead of generating")
 	out := flag.String("out", "", "the BUILD file to write (required unless --list-boards)")
 	flag.Var(&menus, "menu", "a menu option to select, as <menu>=<option> (repeatable)")
@@ -62,9 +63,10 @@ func run() error {
 	}
 
 	res, err := boardgen.Generate(boardgen.Options{
-		CoreDir: *core,
-		Board:   *board,
-		Menu:    menus,
+		CoreDir:  *core,
+		Board:    *board,
+		Menu:     menus,
+		CcTarget: *ccTarget,
 	})
 	if err != nil {
 		return err

@@ -48,14 +48,8 @@ cc_library(
     ], allow_empty = True),
     hdrs = glob(
         [
-            "cores/esp32/**/*.h",
-            "tools/sdk/include/**/*.h",
-            "variants/esp32/**",
-        ],
-        exclude = [
-            "**/*.S",
-            "**/*.c",
-            "**/*.cpp",
+            "**/*.h",
+            "cores/esp32/**/*.c",
         ],
         allow_empty = True,
     ),

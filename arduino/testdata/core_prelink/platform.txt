@@ -1,0 +1,31 @@
+name=ESP8266 Arduino (fixture, prelink)
+version=3.0.2
+
+runtime.tools.cp={runtime.platform.path}/tools/cp.py
+compiler.path={runtime.tools.xtensa-lx106-elf-gcc.path}/bin/
+compiler.sdk.path={runtime.platform.path}/tools/sdk
+compiler.libc.path={runtime.platform.path}/tools/sdk/libc/xtensa-lx106-elf
+compiler.c.cmd=xtensa-lx106-elf-gcc
+compiler.cpp.cmd=xtensa-lx106-elf-g++
+compiler.c.elf.cmd=xtensa-lx106-elf-gcc
+
+compiler.cpreprocessor.flags=-D__ets__ -DICACHE_FLASH "-I{compiler.sdk.path}/include" "-I{compiler.sdk.path}/{build.lwip_include}" "-I{compiler.libc.path}/include"
+compiler.c.flags=-c -std=gnu17 -mlongcalls -mtext-section-literals -nostdlib
+compiler.cpp.flags=-c -std=gnu++17 -mlongcalls -mtext-section-literals -fno-rtti
+
+compiler.c.elf.flags=-g -nostdlib -Wl,--no-check-sections -u app_entry "-L{compiler.sdk.path}/lib" "-L{build.path}" "-Tlocal.eagle.flash.ld" -Wl,--gc-sections
+compiler.c.elf.libs=-lhal {build.lwip_lib} {build.stdcpp_lib} -lm -lc -lgcc
+compiler.c.elf.extra_flags=
+
+build.lwip_lib=-llwip_gcc
+build.lwip_include=lwip/include
+build.lwip_flags=-DLWIP_OPEN_SRC
+build.vtable_flags=-DVTABLES_IN_FLASH
+build.mmuflags=
+build.stdcpp_lib=-lstdc++
+
+recipe.hooks.linking.prelink.1.pattern="{runtime.tools.python3.path}/python3" -I "{runtime.tools.mkdir}" -p "{build.path}/ld_h/"
+recipe.hooks.linking.prelink.2.pattern="{runtime.tools.python3.path}/python3" -I "{runtime.tools.cp}" "{runtime.platform.path}/tools/sdk/ld/{build.flash_ld}" "{build.path}/ld_h/local.eagle.flash.ld.h"
+recipe.hooks.linking.prelink.3.pattern="{compiler.path}{compiler.c.cmd}" -CC -E -P {build.vtable_flags} {build.mmuflags} "{build.path}/ld_h/local.eagle.flash.ld.h" -o "{build.path}/local.eagle.flash.ld"
+recipe.hooks.linking.prelink.4.pattern="{compiler.path}{compiler.c.cmd}" -CC -E -P {build.vtable_flags} {build.mmuflags} "{runtime.platform.path}/tools/sdk/ld/eagle.app.v6.common.ld.h" -o "{build.path}/local.eagle.app.v6.common.ld"
+recipe.c.combine.pattern="{compiler.path}{compiler.c.elf.cmd}" {compiler.c.elf.flags} -Wl,--start-group {object_files} "{archive_file_path}" {compiler.c.elf.libs} -Wl,--end-group -o "{build.path}/{build.project_name}.elf"

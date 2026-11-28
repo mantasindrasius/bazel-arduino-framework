@@ -6,7 +6,10 @@ The module ships a generator for Arduino cores and a rule for third-party
 Arduino libraries. `board_gen` reads a core's `boards.txt` and `platform.txt`
 exactly as arduino-cli does and writes the core's `BUILD` file plus the
 matching `cc.target` flags, for any board id and any menu option, in the 1.x,
-2.x and 3.x core layouts. `arduino_library` wraps a third-party library as a
+2.x and 3.x core layouts. A core whose linking hooks preprocess its linker
+scripts with the toolchain's compiler (the ESP8266 shape) gets one
+`prelink_ld` target per script in the generated BUILD, and its `-T` options
+name those targets. `arduino_library` wraps a third-party library as a
 `cc_library` following the Arduino library layout. `arduino_firmware` turns a
 sketch ELF into a flashable image with a hermetic esptool, and the thin
 `arduino_project` macro gives a sketch one target that expands to the ELF, the
@@ -80,13 +83,16 @@ and `-g*` flags are left to Bazel's compilation mode. Go is compiled by
 ```sh
 bazel run @bazel_cc_hermetic//arduino:board_gen -- \
     --core <dir> --board <id> [--menu <menu>=<option> ...] \
-    [--list-boards] --out <file>
+    [--cc-target <name>] [--list-boards] --out <file>
 ```
 
 - `--core` — the extracted core package's directory (holds `boards.txt` and
   `platform.txt`).
 - `--board` — a `boards.txt` board id.
 - `--menu` — a menu option to select, as `<menu>=<option>`, repeatable.
+- `--cc-target` — the consumer's `cc.target` whose toolchain runs the core's
+  prelink hooks; required when the core preprocesses linker scripts
+  (`recipe.hooks.linking.prelink.*`), unused otherwise.
 - `--list-boards` — list the boards of `--core` instead of generating.
 - `--out` — the `BUILD` file to write (required unless `--list-boards`).
 
@@ -94,7 +100,18 @@ The generated `BUILD` file contains `:core` (core + variant sources, SDK
 headers, the recipe's defines and includes, the recipe's link group over the
 SDK archives, `alwayslink`), `:ld_scripts`, `:sdk_libs`, one `cc_import` per
 resolved prebuilt SDK library, and one `cc_library` per bundled
-`libraries/<name>`. It also exports the inputs a consumer needs downstream:
+`libraries/<name>`. A core with prelink hooks also gets a `prelink_tool`
+alias (the `cc.target`'s compiler, selected per exec host from the
+`@cc_toolchains` hub) and one `prelink_ld` target per hooked linker script:
+the rule preprocesses the script the way the core's hook does
+(`gcc -CC -E -P` with the hook's flags), rewrites every `INCLUDE` reference
+it can resolve to the actual path of the file it names (a Bazel link action
+has neither the Arduino build directory nor the combine recipe's `-L` search
+paths), normalizes the irom0/flash input-section rules that key on the
+Arduino builder's object-file names to Bazel's, and keeps the SDK and
+toolchain archives the scripts leave in IRAM out of the wildcard. The
+board's `-T` options name the generated targets, so the link carries the
+scripts like the core's own. It also exports the inputs a consumer needs downstream:
 a `core_dir` filegroup over the whole extracted core (what a tool or test
 that re-runs the generator reads), the core's own `boards.txt` and
 `platform.txt`, and the firmware inputs (`bootloader`, `partitions_csv`,
@@ -141,9 +158,9 @@ that re-runs the generator reads), the core's own `boards.txt` and
   (espota protocol; the client is the Go tool `//arduino/ota/cmd/arduino_ota`,
   not `espota.py` — no Python on any host).
 - `arduino_project(name, srcs, target, core, chip = "esp32", deps, copts,
-  ld_scripts, bootloader, partitions_csv, boot_app0, flash_mode, flash_freq,
-  flash_size, …)` — a sketch as one thin target. It expands to plain,
-  individually usable targets:
+  ld_scripts, bootloader, partitions_csv, boot_app0, eboot, flash_mode,
+  flash_freq, flash_size, …)` — a sketch as one thin target. It expands to
+  plain, individually usable targets:
   - `<name>_sketch`: `cc_binary` of `srcs` + `core` + `deps` (any configuration)
   - `<name>_elf`: `cc_target_binary(target = target)` — the ELF built with
     that `cc.target`'s toolchain
@@ -155,7 +172,9 @@ that re-runs the generator reads), the core's own `boards.txt` and
   The other keyword arguments go to the sketch's `cc_binary`. `ld_scripts`
   defaults to the core's own `ld_scripts` filegroup (a core's `linkopts` pass
   the ESP-IDF linker scripts with `-T $(execpath …)`; a dep's `linkopts`
-  cannot add link inputs, so the sketch declares them).
+  cannot add link inputs, so the sketch declares them). `eboot` is the
+  esp8266 bootloader (the core's `bootloaders/eboot/eboot.elf`), placed at
+  0x0 of the image; the esp32 rules ignore it.
 
 The esptool standalone binaries (v5.7.0, one `http_archive` per host:
 linux-x86_64, macos-aarch64, macos-x86_64, each pinned with `sha256`) are
@@ -259,6 +278,61 @@ from what the tool would write today, and the sketch links PubSubClient v2.8
 (src-layout library, no `utility/`) and the SDK's WiFi stack into a
 flashable image.
 
+The same shape works on the ESP8266 core (3.0.2, 1.x layout), whose
+`recipe.hooks.linking.prelink.*` preprocess its linker scripts with the
+toolchain's compiler — the generation names the `cc.target` that runs them,
+and the sketch passes the core's `eboot` bootloader:
+
+```sh
+# once, in the workspace that vendors the core:
+bazel run @bazel_cc_hermetic//arduino:board_gen -- \
+    --core external/esp8266_core --board nodemcuv2 \
+    --menu eesz=4M2M --cc-target esp8266 --out core.BUILD
+```
+
+```starlark
+# MODULE.bazel — the cc.target snippet the tool prints, pasted; the xtensa-lx106
+# gcc of esp-quick-toolchain 3.0.4-gcc10.3 (no macOS arm64 build: x86_64 via Rosetta):
+cc.target(
+    name = "esp8266",
+    compiler = "xtensa_lx106_gcc",
+    triple = "xtensa-lx106-elf",
+    copts = [
+        "-mlongcalls",
+        "-mtext-section-literals",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-fno-exceptions",
+        ...
+    ],
+    linkopts = [...],  # from the generated BUILD file's :core linkopts
+)
+```
+
+```starlark
+# BUILD.bazel — a WiFi + PubSubClient sketch as one thin target; the prelinked
+# linker scripts come from the generated BUILD's prelink_ld targets:
+arduino_project(
+    name = "sketch",
+    srcs = ["src/main.cpp"],
+    chip = "esp8266",
+    target = "esp8266",
+    core = "@esp8266_core//:core",
+    deps = ["@pubsubclient", "@esp8266_core//:ESP8266WiFi"],
+    eboot = "@esp8266_core//:bootloaders/eboot/eboot.elf",
+    flash_mode = "dio",
+    flash_freq = "40m",
+    flash_size = "4MB",
+)
+```
+
+A third worked example lives in
+[`examples/arduino_esp8266`](../../examples/arduino_esp8266): the generated
+3.0.2 core BUILD (with its `prelink_ld` targets) is checked in, an `sh_test`
+fails when it drifts from what the tool would write today, and the sketch
+links PubSubClient v2.8 and the SDK's WiFi stack into a flashable esp8266
+image assembled from esptool's `elf2image` outputs by the Go `elf2bin` tool.
+
 ## Acceptance Criteria
 
 ### Functional
@@ -313,6 +387,27 @@ flashable image.
   app offset 0x10000.
 - ✅ **Completed**: `examples/arduino_esp32_2x//:generated_core_up_to_date_test`
   — the checked-in 2.0.14 generated BUILD matches what the tool writes today.
+- ✅ **Completed**: `//arduino:board_gen_prelink_test` — the ESP8266 core's
+  prelink hooks (the copy hook and the `gcc -CC -E -P` preprocessing hooks)
+  parse into `prelink_ld` targets and the `-T` option that names the flash
+  script carries it as a Bazel location expression; generating without
+  `--cc-target` fails.
+- ✅ **Completed**: `examples/arduino_esp8266//:sketch_elf_machine_test` —
+  the 3.0.2 sketch ELF is Xtensa.
+- ✅ **Completed**: `examples/arduino_esp8266//:sketch_elf_test` — the ELF's
+  symbol table defines the sketch's `setup`/`loop` (the ESP8266 core declares
+  them `extern "C"`, so they are unmangled), `PubSubClient::publish` and the
+  SDK's `wifi_station_set_config`.
+- ✅ **Completed**: `examples/arduino_esp8266//:firmware_image_test` — the
+  flashable image (eboot at 0x0, the app image at 0x1000) is a valid ESP8266
+  image (magic `0xE9`, segment count, entry point, checksum).
+- ✅ **Completed**: `examples/arduino_esp8266//:prelink_ld_test` — the core's
+  linker scripts are preprocessed from their `.ld.h` sources with the lx106
+  toolchain's preprocessor (no preprocessor directive left, the
+  `.irom0.text` rules and `MEMORY` regions present, the flash script includes
+  the common script).
+- ✅ **Completed**: `examples/arduino_esp8266//:generated_core_up_to_date_test`
+  — the checked-in 3.0.2 generated BUILD matches what the tool writes today.
 
 ### Hermeticity
 
@@ -329,6 +424,8 @@ flashable image.
 - Real flashing (a physical board) is not tested in CI.
 - The 2.x support is ESP32 only (not S2/S3/C3 — those chips have their own
   toolchains and memory-type handling).
+- The ESP8266 support is `nodemcuv2`-style boards only (one variant, one
+  flash-size menu option tested).
 
 ## Related Documentation
 

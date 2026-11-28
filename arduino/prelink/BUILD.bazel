@@ -1,0 +1,8 @@
+load("@rules_go//go:def.bzl", "go_library")
+
+go_library(
+    name = "prelink",
+    srcs = ["prelink.go"],
+    importpath = "github.com/mantasindrasius/bazel-cc-hermetic/arduino/prelink",
+    visibility = ["//arduino:__subpackages__"],
+)

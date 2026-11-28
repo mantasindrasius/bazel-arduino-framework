@@ -569,14 +569,8 @@ cc_library(
     ], allow_empty = True),
     hdrs = glob(
         [
-            "cores/esp32/**/*.h",
-            "tools/sdk/include/**/*.h",
-            "variants/esp32/**",
-        ],
-        exclude = [
-            "**/*.S",
-            "**/*.c",
-            "**/*.cpp",
+            "**/*.h",
+            "cores/esp32/**/*.c",
         ],
         allow_empty = True,
     ),
@@ -603,6 +597,8 @@ cc_library(
         "ARDUINO_VARIANT=\\\"esp32\\\"",
         "ESP32",
         "CORE_DEBUG_LEVEL=0",
+        "ARDUINO_BOARD=ESP32_DEV",
+        "ARDUINO_VARIANT=esp32",
     ],
     includes = [
         "cores/esp32",
