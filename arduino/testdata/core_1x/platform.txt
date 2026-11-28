@@ -1,0 +1,19 @@
+name=ESP32 Arduino (fixture, 1.x layout)
+version=1.0.6
+
+compiler.path={runtime.tools.xtensa-esp32-elf-gcc.path}/bin/
+compiler.sdk.path={runtime.platform.path}/tools/sdk
+compiler.c.cmd=xtensa-esp32-elf-gcc
+compiler.cpp.cmd=xtensa-esp32-elf-g++
+compiler.c.elf.cmd=xtensa-esp32-elf-gcc
+
+compiler.cpreprocessor.flags=-DESP_PLATFORM "-DMBEDTLS_CONFIG_FILE=\"mbedtls/esp_config.h\"" -DHAVE_CONFIG_H "-I{compiler.sdk.path}/include/config" "-I{compiler.sdk.path}/include/driver"
+compiler.c.flags=-std=gnu99 -Os -g3 -ffunction-sections -fdata-sections -mlongcalls -nostdlib -MMD -c
+compiler.cpp.flags=-std=gnu++11 -Os -g3 -fexceptions -ffunction-sections -fdata-sections -mlongcalls -nostdlib -MMD -c
+compiler.c.elf.flags=-nostdlib "-L{compiler.sdk.path}/lib" "-L{compiler.sdk.path}/ld" -T esp32_out.ld -T esp32.rom.ld -u call_user_start_cpu0 -Wl,--gc-sections -Wl,-static -Wl,--undefined=uxTopUsedPriority
+compiler.c.elf.libs=-lgcc -lfoo -lstdc++
+compiler.c.elf.extra_flags=
+
+recipe.c.o.pattern="{compiler.path}{compiler.c.cmd}" {compiler.cpreprocessor.flags} {compiler.c.flags} -DF_CPU={build.f_cpu} -DARDUINO={runtime.ide.version} -DARDUINO_{build.board} -DARDUINO_ARCH_{build.arch} "-DARDUINO_BOARD=\"{build.board}\"" "-DARDUINO_VARIANT=\"{build.variant}\"" {build.extra_flags} {includes} "{source_file}" -o "{object_file}"
+recipe.cpp.o.pattern="{compiler.path}{compiler.cpp.cmd}" {compiler.cpreprocessor.flags} {compiler.cpp.flags} -DF_CPU={build.f_cpu} -DARDUINO={runtime.ide.version} -DARDUINO_{build.board} -DARDUINO_ARCH_{build.arch} "-DARDUINO_BOARD=\"{build.board}\"" "-DARDUINO_VARIANT=\"{build.variant}\"" {build.extra_flags} {includes} "{source_file}" -o "{object_file}"
+recipe.c.combine.pattern="{compiler.path}{compiler.c.elf.cmd}" {compiler.c.elf.flags} {compiler.c.elf.extra_flags} -Wl,--start-group {object_files} "{archive_file_path}" {compiler.c.elf.libs} -Wl,--end-group -Wl,-EL -o "{build.path}/{build.project_name}.elf"

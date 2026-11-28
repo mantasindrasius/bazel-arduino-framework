@@ -79,3 +79,14 @@ http_archive(
     strip_prefix = "esp32-1.0.6",
     urls = ["https://github.com/espressif/arduino-esp32/releases/download/1.0.6/esp32-1.0.6.zip"],
 )
+
+# The same core, wired by the BUILD file board_gen generated from its boards.txt and
+# platform.txt (checked in as esp32_core.generated.BUILD): the generated core must build
+# the same sketch as the hand-written one.
+http_archive(
+    name = "esp32_core_generated",
+    build_file = "//:esp32_core.generated.BUILD",
+    sha256 = "982da9aaa181b6cb9c692dd4c9622b022ecc0d1e3aa0c5b70428ccc3c1b4556b",
+    strip_prefix = "esp32-1.0.6",
+    urls = ["https://github.com/espressif/arduino-esp32/releases/download/1.0.6/esp32-1.0.6.zip"],
+)

@@ -154,6 +154,14 @@ filegroup(
     srcs = ["tools/sdk/ld/" + s for s in _LD_SCRIPTS],
 )
 
+# The whole extracted core: what a tool that reads the core's own build
+# description needs (board_gen's up-to-date test re-runs the generator over
+# it and diffs against the checked-in generated BUILD file).
+filegroup(
+    name = "core_dir",
+    srcs = glob(["**"]),
+)
+
 cc_library(
     name = "core",
     srcs = glob(

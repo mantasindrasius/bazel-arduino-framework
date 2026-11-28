@@ -1,0 +1,45 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+package(default_visibility = ["//visibility:public"])
+
+exports_files(["defs.bzl"])
+
+# bazel run @bazel_cc_hermetic//arduino:board_gen -- --core <dir> --board <id> \
+#     [--menu <menu>=<option> ...] [--list-boards] --out <file>
+alias(
+    name = "board_gen",
+    actual = "//arduino/cmd/board_gen",
+)
+
+go_library(
+    name = "boardgen",
+    srcs = ["boardgen/boardgen.go", "boardgen/render.go"],
+    importpath = "github.com/mantasindrasius/bazel-cc-hermetic/arduino/boardgen",
+    deps = [
+        "@com_github_arduino_go_paths_helper//:go-paths-helper",
+        "@com_github_arduino_go_properties_orderedmap//:go-properties-orderedmap",
+    ],
+)
+
+load(":arduino_library_test.bzl", "arduino_library_test")
+
+arduino_library_test(name = "arduino_library_test")
+
+_TESTDATA = glob(["testdata/**"])
+
+[go_test(
+    name = "board_gen_%s_test" % case,
+    srcs = [
+        "boardgen/boardgen_%s_test.go" % case,
+        "boardgen/testutil_test.go",
+    ],
+    data = _TESTDATA,
+    embed = [":boardgen"],
+) for case in [
+    "1x",
+    "2x",
+    "3x",
+    "menu",
+    "shared_variant",
+    "list",
+]]

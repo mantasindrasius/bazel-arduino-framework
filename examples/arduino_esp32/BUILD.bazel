@@ -9,7 +9,7 @@ ESP32 = [
     "@platforms//os:none",
 ]
 
-exports_files(["esp32_core.BUILD"])
+exports_files(["esp32_core.BUILD", "esp32_core.generated.BUILD"])
 
 platform(
     name = "esp32",
@@ -53,6 +53,76 @@ sh_test(
         "_Z4loopv",  # loop()
     ],
     data = [":blink_esp32"],
+)
+
+# The same sketch linked against the GENERATED core BUILD file (board_gen's
+# output for arduino-esp32 1.0.6, board esp32): it must build the same ELF.
+cc_binary(
+    name = "blink_generated",
+    srcs = ["src/blink.cpp"],
+    target_compatible_with = ESP32,
+    deps = ["@esp32_core_generated//:core"],
+    # The core's linkopts pass the ESP-IDF linker scripts with -T; a dep's
+    # linkopts cannot add link inputs, so the binary declares them here.
+    additional_linker_inputs = ["@esp32_core_generated//:ld_scripts"],
+)
+
+platform_binary(
+    name = "blink_generated_esp32",
+    binary = ":blink_generated",
+    platform = ":esp32",
+)
+
+sh_test(
+    name = "generated_core_elf_test",
+    srcs = ["tests/generated_core_elf.sh"],
+    args = [
+        "$(location " + CHECKS + ":elf_machine.sh)",
+        "$(location tests/elf_symbols.sh)",
+        "$(rootpath :blink_generated_esp32)",
+        "app_main",
+        "_Z5setupv",  # setup(), mangled: the sketch is C++
+        "_Z4loopv",  # loop()
+    ],
+    data = [
+        ":blink_generated_esp32",
+        CHECKS + ":elf_machine.sh",
+        "tests/elf_symbols.sh",
+    ],
+)
+
+sh_test(
+    name = "generated_core_up_to_date_test",
+    srcs = ["tests/board_gen_up_to_date.sh"],
+    args = [
+        "$(location @bazel_cc_hermetic//arduino:board_gen)",
+        "$(rootpath @esp32_core//:boards.txt)",
+        "$(rootpath :esp32_core.generated.BUILD)",
+        "--board",
+        "esp32",
+        "--menu",
+        "PSRAM=disabled",
+        "--menu",
+        "PartitionScheme=default",
+        "--menu",
+        "CPUFreq=240",
+        "--menu",
+        "FlashMode=qio",
+        "--menu",
+        "FlashFreq=80",
+        "--menu",
+        "FlashSize=4M",
+        "--menu",
+        "UploadSpeed=921600",
+        "--menu",
+        "DebugLevel=none",
+    ],
+    data = [
+        "@bazel_cc_hermetic//arduino:board_gen",
+        "@esp32_core//:core_dir",
+        "@esp32_core//:boards.txt",
+        ":esp32_core.generated.BUILD",
+    ],
 )
 
 sh_test(
