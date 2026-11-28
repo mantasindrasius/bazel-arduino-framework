@@ -1,0 +1,60 @@
+load("@bazel_cc_hermetic//cc:defs.bzl", "platform_binary")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+CHECKS = "@bazel_cc_hermetic//tests/checks"
+
+ESP32 = [
+    "@platforms//cpu:xtensa",
+    "@platforms//os:none",
+]
+
+exports_files(["esp32_core.BUILD"])
+
+platform(
+    name = "esp32",
+    constraint_values = ESP32,
+)
+
+# The sketch linked with the Arduino core and the ESP-IDF SDK into a full ELF.
+cc_binary(
+    name = "blink",
+    srcs = ["src/blink.cpp"],
+    target_compatible_with = ESP32,
+    deps = ["@esp32_core//:core"],
+)
+
+platform_binary(
+    name = "blink_esp32",
+    binary = ":blink",
+    platform = ":esp32",
+)
+
+sh_test(
+    name = "sketch_elf_machine_test",
+    srcs = [CHECKS + ":elf_machine.sh"],
+    args = [
+        "$(rootpath :blink_esp32)",
+        "94",
+    ],
+    data = [":blink_esp32"],
+)
+
+sh_test(
+    name = "sketch_symbols_test",
+    srcs = ["tests/elf_symbols.sh"],
+    args = [
+        "$(rootpath :blink_esp32)",
+        "setup",
+        "loop",
+        "app_main",
+    ],
+    data = [":blink_esp32"],
+)
+
+sh_test(
+    name = "sketch_entry_test",
+    srcs = ["tests/elf32_entry.sh"],
+    args = ["$(rootpath :blink_esp32)"],
+    data = [":blink_esp32"],
+)

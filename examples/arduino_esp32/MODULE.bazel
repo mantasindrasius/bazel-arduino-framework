@@ -1,0 +1,57 @@
+module(name = "example_arduino_esp32")
+
+bazel_dep(name = "bazel_cc_hermetic", version = "0.0.0")
+local_path_override(
+    module_name = "bazel_cc_hermetic",
+    path = "../..",
+)
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.28")
+bazel_dep(name = "rules_shell", version = "0.10.0")
+
+cc = use_extension("@bazel_cc_hermetic//cc:extensions.bzl", "cc")
+
+# The xtensa ESP32 gcc 5.2.0 that arduino-esp32 1.0.x uses (pinned in the old WORKSPACE).
+cc.archive(
+    name = "xtensa_esp32_gcc",
+    host = "linux-x86_64",
+    sha256 = "96f5f6e7611a0ed1dc47048c54c3113fc5cebffbf0ba90d8bfcd497afc7ef9f3",
+    strip_prefix = "xtensa-esp32-elf",
+    urls = ["https://github.com/espressif/arduino-esp32/releases/download/1.0.5-rc5/xtensa-esp32-elf-linux64-1.22.0-97-gc752ad5-5.2.0.tar.gz"],
+)
+
+cc.compiler(
+    name = "xtensa_esp32_gcc",
+    archive = "xtensa_esp32_gcc",
+    family = "gcc",
+)
+
+cc.target(
+    name = "esp32",
+    compiler = "xtensa_esp32_gcc",
+    freestanding = True,
+    static_cxx_runtime = False,
+    target_compatible_with = [
+        "@platforms//cpu:xtensa",
+        "@platforms//os:none",
+    ],
+    tool_prefix = "xtensa-esp32-elf-",
+    triple = "xtensa-esp32-elf",
+)
+
+use_repo(cc, "cc_toolchains")
+
+register_toolchains("@cc_toolchains//:all")
+
+# The Arduino core for ESP32 1.0.6: core sources, the esp32 board variant, the ESP-IDF SDK headers,
+# precompiled SDK libraries and linker scripts. The example wires it up in esp32_core.BUILD.
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+http_archive(
+    name = "esp32_core",
+    build_file = "//:esp32_core.BUILD",
+    sha256 = "982da9aaa181b6cb9c692dd4c9622b022ecc0d1e3aa0c5b70428ccc3c1b4556b",
+    strip_prefix = "esp32-1.0.6",
+    urls = ["https://github.com/espressif/arduino-esp32/releases/download/1.0.6/esp32-1.0.6.zip"],
+)
