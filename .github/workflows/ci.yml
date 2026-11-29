@@ -1,0 +1,120 @@
+# Linux CI: the extension error fixture fails fast in its own check (it needs
+# no compiler archive); the root module builds and tests //arduino/...; every
+# example workspace is its own check in all of its modes — the `discover
+# examples` job lists the examples, so a new example becomes a check with no
+# workflow edit.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  extension-errors:
+    name: extension errors
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Bazelisk
+        run: |
+          if ! command -v bazel >/dev/null 2>&1; then
+            curl -fsSL -o /tmp/bazelisk \
+              https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+            echo "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1  /tmp/bazelisk" | sha256sum -c -
+            install -m 0755 /tmp/bazelisk /usr/local/bin/bazel
+          fi
+          bazel --version
+
+      - name: Extension error tests
+        run: tests/extension_errors_test.sh
+
+  root:
+    name: root (build + test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Bazelisk
+        run: |
+          if ! command -v bazel >/dev/null 2>&1; then
+            curl -fsSL -o /tmp/bazelisk \
+              https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+            echo "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1  /tmp/bazelisk" | sha256sum -c -
+            install -m 0755 /tmp/bazelisk /usr/local/bin/bazel
+          fi
+          bazel --version
+
+      - name: Cache the Bazel repository cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel/_bazel_runner/cache/repos
+          key: bazel-repos-${{ runner.os }}-root-${{ hashFiles('MODULE.bazel.lock') }}
+          restore-keys: |
+            bazel-repos-${{ runner.os }}-root-
+
+      # The root module's own tests: board_gen (the golden files), arduino_library,
+      # elf2bin, ota, parttool, sketch. Every example runs in its own job below.
+      - name: Build
+        run: bazel build //...
+
+      - name: Test
+        run: bazel test //... --test_output=errors
+
+  discover:
+    name: discover examples
+    runs-on: ubuntu-latest
+    outputs:
+      examples: ${{ steps.discover.outputs.examples }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: List the examples
+        id: discover
+        run: |
+          # one example per examples/*/MODULE.bazel — a new example workspace
+          # becomes its own check with no workflow edit
+          echo "examples=$(ls -d examples/*/MODULE.bazel \
+            | cut -d/ -f2 \
+            | jq -R -s -c 'split("\n")[:-1]')" >> "$GITHUB_OUTPUT"
+
+  example:
+    name: example (${{ matrix.example }})
+    needs: discover
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: ${{ fromJson(needs.discover.outputs.examples) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Bazelisk
+        run: |
+          if ! command -v bazel >/dev/null 2>&1; then
+            curl -fsSL -o /tmp/bazelisk \
+              https://github.com/bazelbuild/bazelisk/releases/download/v1.31.0/bazelisk-linux-amd64
+            echo "37c6c243a5a0d2cb6a16a74012c108c47ae9eb5c0455251881e66e7f393a4ce1  /tmp/bazelisk" | sha256sum -c -
+            install -m 0755 /tmp/bazelisk /usr/local/bin/bazel
+          fi
+          bazel --version
+
+      - name: Cache the Bazel repository cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/bazel/_bazel_runner/cache/repos
+          key: bazel-repos-${{ runner.os }}-${{ matrix.example }}-${{ hashFiles('MODULE.bazel.lock', format('examples/{0}/MODULE.bazel', matrix.example), format('examples/{0}/MODULE.bazel.lock', matrix.example)) }}
+          restore-keys: |
+            bazel-repos-${{ runner.os }}-${{ matrix.example }}-
+
+      - name: Example tests
+        run: tests/run_examples.sh ${{ matrix.example }}

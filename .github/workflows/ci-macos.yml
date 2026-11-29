@@ -1,0 +1,61 @@
+# The example workspaces on macOS hosts, in ONE check: macOS runners are few and
+# queue, and one check per example was one macOS job per example. The check runs
+# its examples one after another, with `bazel clean --expunge` after each (macOS
+# runners have little disk), and fails listing every example that failed:
+#   examples (arduino, macos-latest)   examples/arduino_* on arm64
+# Linux runs every example as its own check in ci.yml.
+# arduino_esp32 has a Linux-only compiler archive (its xtensa toolchain's
+# targets are linux-x86_64 hosts only) and is not run here.
+name: CI (macOS)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  examples:
+    name: examples (arduino, macos-latest)
+    runs-on: macos-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/Library/Caches/bazel/_bazel_runner/cache/repos
+          key: bazel-repos-${{ runner.os }}-arduino-${{ hashFiles('examples/*/MODULE.bazel') }}
+          restore-keys: bazel-repos-${{ runner.os }}-arduino-
+
+      - name: Run the examples
+        run: |
+          # Linux-only: its compiler archive has no macOS variant.
+          linux_only=" arduino_esp32 "
+          failed=""
+          for dir in examples/*/; do
+            name=$(basename "$dir")
+            case "$linux_only" in *" $name "*) continue ;; esac
+            echo "::group::$name"
+            if tests/run_examples.sh "$name"; then
+              echo "$name: passed"
+            else
+              echo "::error title=example ($name, macos-latest)::$name failed"
+              failed="$failed $name"
+            fi
+            (cd "$dir" && bazel clean --expunge >/dev/null 2>&1) || true
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "failed:$failed" >&2
+            exit 1
+          fi
