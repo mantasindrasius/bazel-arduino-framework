@@ -129,6 +129,8 @@ sh_test(
         "cores/arduino/api=@arduino_api//:api",
         "--menu",
         "pnum=NUCLEO_F411RE",
+        "--cc-target",
+        "stm32f411",
     ],
     data = [
         ":core.BUILD",

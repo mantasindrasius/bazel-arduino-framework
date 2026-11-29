@@ -14,6 +14,7 @@
 #   --menu EventsCore=1
 #   --menu DebugLevel=none
 #   --menu EraseFlash=none
+#   --cc-target esp32
 #
 # Core: ESP32 Arduino 2.0.14
 # Board property build.partitions: default
@@ -998,6 +999,9 @@ cc_library(
         "-Wl,--end-group",
     ],
     alwayslink = True,
+    target_compatible_with = [
+        "@cc_toolchains//:target_esp32",
+    ],
     deps = [
         ":sdk_esp_ringbuf",
         ":sdk_efuse",

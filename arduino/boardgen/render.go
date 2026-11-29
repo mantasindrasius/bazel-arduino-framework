@@ -418,6 +418,7 @@ func (c *core) renderBuildFile(steps []prelinkStep) (string, error) {
 		b.WriteString("cc_library(\n    name = \"core_headers\",\n")
 		writeHdrs(b, coreName, variant, sdkHdrs, treeHdrs, cTreeHdrs)
 		writeDefinesIncludes(b, defines, coreHeadersIncludes)
+		writeTargetCompat(b, c.ccTarget)
 		b.WriteString("    deps = [\n")
 		for _, label := range toolLabels {
 			if submoduleLabels[label] {
@@ -545,7 +546,9 @@ func (c *core) renderBuildFile(steps []prelinkStep) (string, error) {
 	for _, linkopt := range postLinkopts {
 		fmt.Fprintf(b, "        \"%s\",\n", strLit(linkopt))
 	}
-	b.WriteString("    ],\n    alwayslink = True,\n    deps = [\n")
+	b.WriteString("    ],\n    alwayslink = True,\n")
+	writeTargetCompat(b, c.ccTarget)
+	b.WriteString("    deps = [\n")
 	for _, lib := range libs {
 		fmt.Fprintf(b, "        \":sdk_%s\",\n", lib.name)
 	}
@@ -625,6 +628,19 @@ func (c *core) renderBuildFile(steps []prelinkStep) (string, error) {
 	fmt.Fprintf(b, "])\n")
 
 	return b.String(), nil
+}
+
+// writeTargetCompat renders the target_compatible_with attribute that binds a
+// generated core to its cc.target: the hub's constraint value for that target
+// (@cc_toolchains//:target_<name>, cc/private/hub_repo.bzl). Every library
+// that depends on the core is then incompatible with a platform built for
+// another target — skipped there instead of failing under the wrong
+// toolchain. Nothing renders when the core was generated without --cc-target.
+func writeTargetCompat(b *strings.Builder, ccTarget string) {
+	if ccTarget == "" {
+		return
+	}
+	fmt.Fprintf(b, "    target_compatible_with = [\n        \"@cc_toolchains//:target_%s\",\n    ],\n", ccTarget)
 }
 
 // writeHdrs renders the hdrs attribute body of the core's cc_libraries (the generated

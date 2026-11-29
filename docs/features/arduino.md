@@ -138,9 +138,14 @@ bazel run @bazel_cc_hermetic//arduino:board_gen -- \
   release archive, so include directories under it are carried as a dep on
   the label before the existence check, and the generated BUILD file declares
   `:core_headers` for the label's `cc_library` to depend on.
-- `--cc-target` — the consumer's `cc.target` whose toolchain runs the core's
-  prelink hooks; required when the core preprocesses linker scripts
-  (`recipe.hooks.linking.prelink.*`), unused otherwise.
+- `--cc-target` — the consumer's `cc.target` the core is built for: its
+  toolchain runs the core's prelink hooks (required when the core
+  preprocesses linker scripts, `recipe.hooks.linking.prelink.*`), and the
+  generated `:core` carries that target's constraint value
+  `@cc_toolchains//:target_<name>` as its `target_compatible_with`, so
+  every library that depends on the core is skipped as incompatible on a
+  platform built for another target instead of failing there (see
+  [Generated cores and target compatibility](#generated-cores-and-target-compatibility)).
 - `--list-boards` — list the boards of `--core` instead of generating.
 - `--out` — the `BUILD` file to write (required unless `--list-boards`).
 
@@ -148,7 +153,11 @@ The generated `BUILD` file contains `:core` (core + variant sources, SDK
 headers, the recipe's defines and includes, the recipe's link group over the
 SDK archives, `alwayslink`), `:ld_scripts`, `:sdk_libs`, one `cc_import` per
 resolved prebuilt SDK library, and one `cc_library` per bundled
-`libraries/<name>`. When a core has mapped submodules it also declares
+`libraries/<name>`. Generated with `--cc-target`, `:core` (and `:core_headers`,
+which every bundled library depends on) carries
+`target_compatible_with = ["@cc_toolchains//:target_<name>"]` — see
+[Generated cores and target compatibility](#generated-cores-and-target-compatibility).
+When a core has mapped submodules it also declares
 `:core_headers` — the core's headers-only view the mapped libraries compile
 against, since `:core` itself depends on them — and emits the legacy-layout
 bundled libraries (headers at the library root, deps on `:core_headers` and
@@ -185,6 +194,33 @@ a `core_dir` filegroup over the whole extracted core (what a tool or test
 that re-runs the generator reads), the core's own `boards.txt` and
 `platform.txt`, and the firmware inputs (`bootloader`, `partitions_csv`,
 `boot_app0`, `eboot`) the board's build assembles.
+
+### Generated cores and target compatibility
+
+A core generated with `--cc-target <name>` carries the hub's constraint
+value for that target, `@cc_toolchains//:target_<name>`, as the
+`target_compatible_with` of its `:core` (and `:core_headers`). A plain
+`cc_library` that depends on the core needs no hand-written compatibility:
+it is skipped as incompatible on any platform built for another target, and
+fails no longer under the wrong toolchain — the failure behind issue #34,
+where a library on the ESP8266 core was built for the host (or for the esp32
+toolchain) and died inside the core's headers.
+
+Two consumer requirements follow:
+
+- **A host build needs a host toolchain.** Bazel resolves a target's
+  toolchains before it checks its dependencies' compatibility, so a module
+  that uses a generated core and runs `bazel build //...` on the host must
+  register a host toolchain, or core-dependent libraries fail analysis with
+  `No matching toolchains found` instead of being skipped as incompatible.
+  `examples/arduino_esp8266` does this with the zig host targets.
+- **A custom platform built for the core's target must carry the
+  constraint value.** A `platform()` of only cpu and os does not carry
+  `@cc_toolchains//:target_<name>`, so a core generated for that target is
+  incompatible with it and its dependents are skipped; add the value to the
+  platform's `constraint_values`, or use the hub's
+  `@cc_toolchains//:<target>` platform (see
+  [Selecting a toolchain by name](toolchains.md#selecting-a-toolchain-by-name)).
 
 ### The rule
 

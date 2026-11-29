@@ -10,6 +10,7 @@
 #   --menu FlashSize=4M
 #   --menu UploadSpeed=921600
 #   --menu DebugLevel=none
+#   --cc-target esp32
 #
 # Core: ESP32 Arduino 
 # Board property build.partitions: default
@@ -689,6 +690,9 @@ cc_library(
         "-Wl,--end-group",
     ],
     alwayslink = True,
+    target_compatible_with = [
+        "@cc_toolchains//:target_esp32",
+    ],
     deps = [
         ":sdk_esp_websocket_client",
         ":sdk_wpa2",

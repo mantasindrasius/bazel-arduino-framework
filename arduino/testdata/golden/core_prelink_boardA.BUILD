@@ -187,6 +187,9 @@ cc_library(
         "-Wl,--end-group",
     ],
     alwayslink = True,
+    target_compatible_with = [
+        "@cc_toolchains//:target_esp8266",
+    ],
     deps = [
         ":sdk_hal",
         ":sdk_stdc++",

@@ -1,4 +1,5 @@
 load("@bazel_cc_hermetic//arduino:defs.bzl", "arduino_project")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 CHECKS = "@bazel_cc_hermetic//tests/checks"
@@ -95,4 +96,14 @@ sh_test(
         "@esp8266_core//:local.eagle.app.v6.common.ld",
         "@esp8266_core//:local.eagle.flash.ld",
     ],
+)
+
+# A plain cc_library on the generated core, with no hand-written compatibility (issue #34). The
+# core generated with `--cc-target esp8266` must carry @cc_toolchains//:target_esp8266, so this
+# library is skipped as incompatible in the host configuration of `bazel test //...` instead of
+# failing there.
+cc_library(
+    name = "core_user",
+    srcs = ["src/core_user.cpp"],
+    deps = ["@esp8266_core//:core"],
 )

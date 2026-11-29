@@ -98,6 +98,8 @@ sh_test(
         "debug=l0",
         "--menu",
         "debug_output=serial",
+        "--cc-target",
+        "nrf52840",
     ],
     data = [
         ":core.BUILD",

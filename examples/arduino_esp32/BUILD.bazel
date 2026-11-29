@@ -8,6 +8,10 @@ CHECKS = "@bazel_cc_hermetic//tests/checks"
 ESP32 = [
     "@platforms//cpu:xtensa",
     "@platforms//os:none",
+    # The hub's per-target constraint value: the platform and every target
+    # that declares these constraints resolve the esp32 toolchain and accept
+    # the esp32 core (generated with --cc-target esp32).
+    "@cc_toolchains//:target_esp32",
 ]
 
 exports_files(["esp32_core.BUILD", "esp32_core.generated.BUILD"])
@@ -117,6 +121,8 @@ sh_test(
         "UploadSpeed=921600",
         "--menu",
         "DebugLevel=none",
+        "--cc-target",
+        "esp32",
     ],
     data = [
         "@bazel_cc_hermetic//arduino:board_gen",

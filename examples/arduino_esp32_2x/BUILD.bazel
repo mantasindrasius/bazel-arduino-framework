@@ -69,6 +69,8 @@ sh_test(
         "esp32",
         "--menu",
         "PartitionScheme=default",
+        "--cc-target",
+        "esp32",
     ],
     data = [
         ":core.BUILD",

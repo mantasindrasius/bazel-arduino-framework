@@ -8,6 +8,7 @@
 #   --menu softdevice=s140v6
 #   --menu debug=l0
 #   --menu debug_output=serial
+#   --cc-target nrf52840
 #
 # Core: Adafruit nRF52 Boards 1.7.0
 
@@ -106,6 +107,9 @@ cc_library(
         "libraries/SPI",
         "libraries/SoftwareSerial",
         "libraries/Wire",
+    ],
+    target_compatible_with = [
+        "@cc_toolchains//:target_nrf52840",
     ],
     deps = [
         "@cmsis_6//:cmsis",
@@ -214,6 +218,9 @@ cc_library(
         "-Wl,--end-group",
     ],
     alwayslink = True,
+    target_compatible_with = [
+        "@cc_toolchains//:target_nrf52840",
+    ],
     deps = [
         "@cmsis_6//:cmsis",
         "@adafruit_tinyusb//:tinyusb",

@@ -14,6 +14,7 @@
 #   --menu opt=osstd
 #   --menu dbg=none
 #   --menu rtlib=nano
+#   --cc-target stm32f411
 #
 # Core: STM32 boards groups (Board to be selected from Tools submenu 'Board part number') 3.1.0
 
@@ -146,6 +147,9 @@ cc_library(
         "-lstdc++",
     ],
     alwayslink = True,
+    target_compatible_with = [
+        "@cc_toolchains//:target_stm32f411",
+    ],
     deps = [
         "@arduino_api//:api",
         "@cmsis_6//:cmsis",

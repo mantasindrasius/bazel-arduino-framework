@@ -42,6 +42,12 @@ each `*.target.txt` is the matching `cc.target` snippet. They define the output 
    `data`: the `:sdk_libs` filegroup and the linker scripts as raw paths —
    the declared prerequisites the linkopts' `$(locations)` and `$(execpath)` expressions need (a
    filegroup label does not satisfy Bazel's check for a file label);
+   `target_compatible_with` (a core generated with `--cc-target <name>`, the
+   prelink section's fixture cores):
+   `["@cc_toolchains//:target_<name>"]` — the hub's per-target constraint value
+   (`cc/private/hub_repo.bzl`), so every library that depends on the core is
+   skipped as incompatible on a platform built for another target. `:core_headers`
+   (a core with mapped submodules) carries it too;
    `linkopts`: `compiler.c.elf.flags` with `-L`
    dropped (directories are resolved at generation time), `-T <script>` →
    `-T$(execpath <path>)`, `-u <sym>` → `-Wl,-u,<sym>`, then the recipe's
