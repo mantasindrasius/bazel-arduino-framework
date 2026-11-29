@@ -20,7 +20,12 @@ the core (empty in the release archive) is mapped with `--submodule` onto the
 label pinned at its commit — the generated BUILD declares `:core_headers`,
 the core's headers-only view, for the mapped library to compile against.
 `arduino_library` wraps a third-party library as a
-`cc_library` following the Arduino library layout. `arduino_firmware` turns a
+`cc_library` following the Arduino library layout. An Arduino sketch written
+in the `.ino` dialect gets the same treatment the Arduino builder gives it:
+`arduino_sketch` merges a sketch's `.ino` files into one C++ source (the main
+file first, prototypes for the functions it defines, `#line` directives back
+to the sources), and `arduino_project` takes `.ino` entries in its `srcs` and
+runs the conversion for them. `arduino_firmware` turns a
 sketch ELF into a flashable image with a hermetic esptool, `arduino_objcopy_image`
 writes a plain bin/hex image with the target toolchain's own objcopy, and the
 thin `arduino_project` macro gives a sketch one target that expands to the ELF,
@@ -227,9 +232,49 @@ Two consumer requirements follow:
 - `arduino_library(name, deps, copts, defines, visibility)` — the library
   repository's `BUILD` file (e.g. an `http_archive`'s
   `build_file_content`), layout detected as above; `deps` names other
-  libraries and the core (`@<core>//:core`). An absent `utility/` directory
+  libraries and the core (`@<core>//:core`).   An absent `utility/` directory
   or a library without sources is a normal library, not an error — the
   layout-detection and source globs tolerate empty results.
+
+### .ino sketches
+
+An Arduino sketch may be written in the `.ino` dialect, where `setup()` and
+`loop()` are defined without declarations and may call functions defined
+later in the same file or in another tab. The compiler cannot take `.ino`
+sources as they are, so the Arduino builder preprocesses them before
+compiling; this module runs the same conversion:
+
+- `arduino_sketch(name, srcs, main = None)` — writes `<name>.cpp`, the C++
+  source of the sketch's `.ino` files (`srcs`, all `.ino`), for a
+  `cc_binary`'s `srcs`. `main` is the sketch's main file; it defaults to the
+  `srcs` entry named `<name>.ino`, else the first entry.
+- The conversion (the Go package `//arduino/sketch`, its CLI
+  `//arduino/sketch/cmd/ino_to_cpp`) follows the Arduino builder's
+  preprocessing:
+  1. The files are concatenated in the builder's order — the main file
+     first, the rest sorted by base name — with `#include <Arduino.h>` in
+     front.
+  2. Every function **defined** at brace depth 0 (outside any namespace,
+     class, struct, enum or extern block) whose prototype does not already
+     appear in the merged text gets one, inserted before the first function
+     definition. The prototype carries the qualifiers that precede the
+     definition (`static`, `inline`). A function with a default argument and
+     a template function get none (the builder skips them too). The scanner
+     ignores comments, string and char literals and preprocessor lines.
+  3. `#line` directives follow the concatenation and the inserted
+     prototypes, so compiler messages point back at the `.ino` files.
+- `arduino_project(srcs = [...])` — `.ino` entries of `srcs` are split out
+  into an `arduino_sketch` target `<name>_ino` (main file `<name>.ino` when
+  `srcs` carries it, else the first `.ino`) and the generated `.cpp` joins
+  the non-`.ino` sources of `<name>_sketch`. Library auto-detection from
+  `#include` is out of scope — the Arduino builder discovers libraries from
+  a sketch's includes, here `deps` stay explicit.
+- **Limits**: the prototype scanner is not a C++ parser — no ctags and no
+  new dependency, the same trade the Arduino builder's own prototype step
+  makes — so a function defined through unusual syntax (a function pointer
+  as return type, a macro that expands to a definition) may get no
+  prototype, and a sketch that calls it before its definition fails to
+  compile.
 
 ### External libraries
 
@@ -305,7 +350,9 @@ archive:
   ld_scripts, bootloader, partitions_csv, boot_app0, eboot, flash_mode,
   flash_freq, flash_size, image_format = "esp", …)` — a sketch as one thin
   target. It expands to plain, individually usable targets:
-  - `<name>_sketch`: `cc_binary` of `srcs` + `core` + `deps` (any configuration)
+  - `<name>_sketch`: `cc_binary` of the non-`.ino` entries of `srcs`
+    (`.ino` entries go through `arduino_sketch`, see
+    [.ino sketches](#ino-sketches)) + `core` + `deps` (any configuration)
   - `<name>_elf`: `cc_target_binary(target = target)` — the ELF built with
     that `cc.target`'s toolchain
   - `<name>`: the image, by `image_format` — `arduino_firmware` (the
@@ -537,7 +584,12 @@ the ArduinoCore-API the core vendors declares them inside `extern "C"`), and
 the sketch prints on USART2 in QEMU (`netduinoplus2`, serial index 1) and in
 Renode (`stm32f412`). The QEMU test's binary alone links a no-op
 `SystemClock_Config` override (QEMU's F405 machine has no RCC model); the
-shipped sketch and the Renode test run the board's real clock config.
+shipped sketch and the Renode test run the board's real clock config. The
+same example carries an `.ino` sketch (two tabs, functions called before
+their definitions) built both directly (`ino_qemu_uart_test` — QEMU prints
+the sketch's line on USART2) and through `arduino_project` with `.ino`
+`srcs` (`sketch_ino_elf_machine_test`), see
+[.ino sketches](#ino-sketches).
 
 The same generator covers the Adafruit nRF52 core (1.7.0, recipe-driven like
 STM32duino), whose board menus select the SoftDevice and whose `-T` linker
@@ -736,6 +788,19 @@ exercised — Renode has no USB device model.
   `image_format = "hex"` sketch on a zig-family target fails at loading
   with a message that names the family (the zig toolchain has no objcopy
   role).
+- ✅ **Completed**: `//arduino/sketch:sketch_test` — the merged `.cpp`:
+  `#include <Arduino.h>` first; the main file first, the other tabs after
+  their `#line 1` lines sorted by base name; prototypes for the functions
+  defined at file scope only (none for a function already declared, none
+  where the builder gives none — a name in a comment or string, a
+  default-argument function, a template, a method, a function in a
+  namespace), qualifiers kept; errors when `main` is not among the files or
+  a file is not `.ino`.
+- ✅ **Completed**: `examples/arduino_stm32//:ino_qemu_uart_test` — QEMU's
+  `netduinoplus2` prints the `.ino` sketch's line on USART2 (serial
+  index 1).
+- ✅ **Completed**: `examples/arduino_stm32//:sketch_ino_elf_machine_test` —
+  `arduino_project` with `.ino` `srcs` links an ARM ELF (machine 40).
 
 ### Hermeticity
 
@@ -771,6 +836,11 @@ exercised — Renode has no USB device model.
   (`docs/deferred-answers/2026-11-28-arduino-n8-nrfcrypto-pinned-only.md`).
 - The emulated radio stops at the SPI register file and FIFO capture: real
   RF behaviour (airtime, range, interrupts) is not tested.
+- The `.ino` prototype scanner is not a C++ parser: a function defined
+  through unusual syntax (a function pointer as return type, a macro that
+  expands to a definition) may get no prototype and fail to compile when
+  called before its definition
+  (documented as a limit under [.ino sketches](#ino-sketches)).
 
 ## Related Documentation
 

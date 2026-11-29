@@ -1,11 +1,13 @@
+load("@bazel_cc_hermetic//arduino:defs.bzl", "arduino_project", "arduino_sketch")
 load("@bazel_cc_hermetic//cc:defs.bzl", "cc_target_binary")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
-load("@bazel_cc_hermetic//arduino:defs.bzl", "arduino_project")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 CHECKS = "@bazel_cc_hermetic//tests/checks"
 
 LINE = "arduino_stm32: hello from Nucleo-F411RE"
+
+INO_LINE = "arduino_stm32: hello from an .ino sketch"
 
 exports_files(["core.BUILD"])
 
@@ -18,13 +20,13 @@ arduino_project(
     name = "sketch",
     srcs = ["src/main.cpp"],
     core = "@stm32duino//:core",
-    target = "stm32f411",
-    deps = ["@stm32duino//:SrcWrapper"],
     image_format = "bin",
+    target = "stm32f411",
     target_compatible_with = [
         "@platforms//cpu:armv7e-mf",
         "@platforms//os:none",
     ],
+    deps = ["@stm32duino//:SrcWrapper"],
 )
 
 # The flash image starts with the vector table: the initial stack pointer (in SRAM) and
@@ -53,16 +55,16 @@ cc_binary(
         "src/main.cpp",
         "src/qemu_clock_override.cpp",
     ],
-    deps = [
-        "@stm32duino//:core",
-        "@stm32duino//:SrcWrapper",
-    ],
     additional_linker_inputs = ["@stm32duino//:ld_scripts"],
+    tags = ["manual"],
     target_compatible_with = [
         "@platforms//cpu:armv7e-mf",
         "@platforms//os:none",
     ],
-    tags = ["manual"],
+    deps = [
+        "@stm32duino//:SrcWrapper",
+        "@stm32duino//:core",
+    ],
 )
 
 cc_target_binary(
@@ -267,4 +269,89 @@ sh_test(
         ":host_linux_aarch64": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
+)
+
+# An Arduino IDE sketch kept as .ino files (src/ino_sketch: two tabs; setup() calls a function
+# defined below it). arduino_sketch converts them the way the Arduino builder does, into
+# ino_sketch.cpp; the QEMU binary links it with the same clock override as sketch_qemu_sketch.
+arduino_sketch(
+    name = "ino_sketch",
+    srcs = [
+        "src/ino_sketch/blink.ino",
+        "src/ino_sketch/ino_sketch.ino",
+    ],
+)
+
+cc_binary(
+    name = "ino_qemu_sketch",
+    srcs = [
+        "src/qemu_clock_override.cpp",
+        ":ino_sketch",
+    ],
+    additional_linker_inputs = ["@stm32duino//:ld_scripts"],
+    tags = ["manual"],
+    target_compatible_with = [
+        "@platforms//cpu:armv7e-mf",
+        "@platforms//os:none",
+    ],
+    deps = [
+        "@stm32duino//:SrcWrapper",
+        "@stm32duino//:core",
+    ],
+)
+
+cc_target_binary(
+    name = "ino_qemu_elf",
+    binary = ":ino_qemu_sketch",
+    target = "stm32f411",
+)
+
+sh_test(
+    name = "ino_qemu_uart_test",
+    srcs = [CHECKS + ":uart_run.sh"],
+    args = [
+        "qemu",
+        "$(rootpath :qemu)",
+        "$(rootpath :ino_qemu_elf)",
+        "netduinoplus2:1",
+        "'%s'" % INO_LINE,
+    ],
+    data = [
+        ":ino_qemu_elf",
+        ":qemu",
+        ":qemu_files",
+    ],
+    target_compatible_with = select({
+        ":host_linux_x86_64": [],
+        ":host_macos_aarch64": [],
+        ":host_macos_x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+# The same .ino files straight in arduino_project's srcs: the macro converts them itself.
+arduino_project(
+    name = "sketch_ino",
+    srcs = [
+        "src/ino_sketch/blink.ino",
+        "src/ino_sketch/ino_sketch.ino",
+    ],
+    core = "@stm32duino//:core",
+    image_format = "none",
+    target = "stm32f411",
+    target_compatible_with = [
+        "@platforms//cpu:armv7e-mf",
+        "@platforms//os:none",
+    ],
+    deps = ["@stm32duino//:SrcWrapper"],
+)
+
+sh_test(
+    name = "sketch_ino_elf_machine_test",
+    srcs = [CHECKS + ":elf_machine.sh"],
+    args = [
+        "$(rootpath :sketch_ino_elf)",
+        "40",
+    ],
+    data = [":sketch_ino_elf"],
 )
