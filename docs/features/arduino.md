@@ -94,7 +94,10 @@ and `-g*` flags are left to Bazel's compilation mode. Go is compiled by
 - `arduino_library` detects the library layout the Arduino builder does:
   `src/` present (1.5 format: recursive under `src/`, include dir `src`),
   otherwise the legacy flat layout (root plus `utility/`, include dirs `.`
-  and `utility`).
+  and `utility`). In both layouts the `hdrs` globs count `.h`, `.hh`, `.hpp`
+  and `.inl` files as headers — everything the Arduino builder does not
+  compile (`.c`, `.cpp`, `.S`) that a source can include — so libraries
+  keeping their code in `.hpp` (Arduino-IRremote 4.x) build.
 
 ### Developer Experience
 
@@ -564,7 +567,10 @@ exercised — Renode has no USB device model.
 - ✅ **Completed**: `examples/arduino_esp32//:generated_core_up_to_date_test`
   — the checked-in generated BUILD matches what the tool writes today.
 - ✅ **Completed**: `//arduino:arduino_library_test` — both library layouts
-  (1.5 `src/` and legacy flat) produce the right `srcs`/`hdrs`/`includes`.
+  (1.5 `src/` and legacy flat) produce the right `srcs`/`hdrs`/`includes`,
+  the `hdrs` globs list `.h`, `.hh`, `.hpp` and `.inl`, and every header file
+  of the `HppSrcLayout` / `HppFlatLayout` fixtures (headers `.hpp`/`.hh`/
+  `.inl` only) matches one of the layout's `hdrs` patterns.
 - ✅ **Completed**: `//arduino/parttool:parttool_test` — the Go
   `gen_esp32part` reproduces the 1.0.6 core's `gen_esp32part.py` partition
   tables (golden `.bin`s made by the core's own script).
@@ -682,6 +688,11 @@ exercised — Renode has no USB device model.
 
 - The generated `BUILD` file is checked in; a core version bump means
   re-running the tool (`generated_core_up_to_date_test` fails until then).
+- The bundled-library targets `board_gen` writes into generated cores still
+  glob only `.h` headers; a bundled library with `.hpp`/`.hh`/`.inl` headers
+  builds without them until the renderer catches up with
+  `arduino_library_layout`
+  (`docs/todo/2026-11-29-boardgen-bundled-library-hpp-headers.md`).
 - Real flashing (a physical board) is not tested in CI.
 - The 2.x support is ESP32 only (not S2/S3/C3 — those chips have their own
   toolchains and memory-type handling).

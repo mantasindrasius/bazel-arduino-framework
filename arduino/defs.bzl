@@ -24,12 +24,12 @@ def arduino_library_layout(src_glob, root_glob, utility_glob):
     if src_glob:
         return struct(
             srcs = ["src/**/*.S", "src/**/*.c", "src/**/*.cpp"],
-            hdrs = ["src/**/*.h"],
+            hdrs = ["src/**/*.h", "src/**/*.hh", "src/**/*.hpp", "src/**/*.inl"],
             includes = ["src"],
         )
     return struct(
         srcs = ["*.S", "*.c", "*.cpp", "utility/**/*.S", "utility/**/*.c", "utility/**/*.cpp"],
-        hdrs = ["*.h", "utility/**/*.h"],
+        hdrs = ["*.h", "*.hh", "*.hpp", "*.inl", "utility/**/*.h", "utility/**/*.hh", "utility/**/*.hpp", "utility/**/*.inl"],
         includes = [".", "utility"],
     )
 
