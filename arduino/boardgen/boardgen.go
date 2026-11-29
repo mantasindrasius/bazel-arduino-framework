@@ -46,6 +46,15 @@ type Options struct {
 	// the label (a cc_library of the tool's repository that declares its include
 	// directories). Includes that name an unmapped tool are an error.
 	Tools map[string]string
+	// Submodules maps a directory relative to the core (a git submodule of the core,
+	// empty in the release archive) to the BUILD label of the repository pinned at
+	// the submodule's commit. Include directories under the directory are carried as
+	// a dep on the label — before the existence check, since the empty directory
+	// exists in the core package. Because the mapped library compiles against the
+	// core's headers (and the core's sources call into it), the generated BUILD file
+	// also declares :core_headers, the core's headers-only view, for the label's
+	// cc_library to depend on.
+	Submodules map[string]string
 }
 
 // Result is what one generation produces.
@@ -75,14 +84,15 @@ type chosenMenu struct {
 // platform's, so property references like {build.variant} or {compiler.sdk.path} expand
 // the way arduino-cli expands them inside the recipes.
 type core struct {
-	coreDir  *paths.Path      // absolute
-	props    *properties.Map  // expanded-property lookup: platform.txt + boards.txt + runtime
-	boardID  string           // boards.txt id, e.g. "esp32"
-	menus    []chosenMenu     // every menu of the board, boards.txt order, chosen or defaulted
-	core     *properties.Map  // platform.txt alone: the core's own name and version
-	boards   *properties.Map  // boards.txt alone, for file-order iteration
-	ccTarget string           // the consumer's cc.target whose toolchain runs the prelink hooks
-	tools    map[string]string // tool package name -> the BUILD label providing its headers
+	coreDir    *paths.Path       // absolute
+	props      *properties.Map   // expanded-property lookup: platform.txt + boards.txt + runtime
+	boardID    string            // boards.txt id, e.g. "esp32"
+	menus      []chosenMenu      // every menu of the board, boards.txt order, chosen or defaulted
+	core       *properties.Map   // platform.txt alone: the core's own name and version
+	boards     *properties.Map   // boards.txt alone, for file-order iteration
+	ccTarget   string            // the consumer's cc.target whose toolchain runs the prelink hooks
+	tools      map[string]string // tool package name -> the BUILD label providing its headers
+	submodules map[string]string // core-relative submodule dir -> the BUILD label pinned at its commit
 }
 
 // Generate renders the BUILD file and the target snippet for opts.
@@ -194,14 +204,15 @@ func load(opts Options) (*core, error) {
 	props.Set("build.arch", arch)
 
 	return &core{
-		coreDir:  dir,
-		props:    props,
-		boardID:  opts.Board,
-		menus:    menus,
-		core:     platformProps,
-		boards:   boardsProps,
-		ccTarget: opts.CcTarget,
-		tools:    opts.Tools,
+		coreDir:    dir,
+		props:      props,
+		boardID:    opts.Board,
+		menus:      menus,
+		core:       platformProps,
+		boards:     boardsProps,
+		ccTarget:   opts.CcTarget,
+		tools:      opts.Tools,
+		submodules: opts.Submodules,
 	}, nil
 }
 
@@ -299,36 +310,44 @@ func (c *core) rel(path string) string {
 }
 
 // splitFlags splits a command line into tokens the way the Arduino recipes and response
-// files are written: whitespace-separated, with double-quoted runs as one token. An
-// escaped quote (\") is a literal backslash-quote pair wherever it stands — the recipes
-// and the 3.x response files quote macro values with it and the define must reach the
-// compiler with the quotes in place; the enclosing quotes are dropped.
+// files are written: whitespace-separated, with quoted runs as one token. An escaped
+// quote (\") is a literal backslash-quote pair wherever it stands — the recipes and the
+// 3.x response files quote macro values with it and the define must reach the compiler
+// with the quotes in place. A run opens with either quote character and closes with the
+// same one; the other quote character inside a run is part of the value.
 //
-// A quoted run enclosing a whole token ("-I…") loses its enclosing quotes in both
-// modes. With keepQuotes, a quoted run inside a token keeps its quotes: a recipe-driven
-// core writes its macro values plainly quoted (-DVARIANT_H="…", -DBOARD_NAME="…") and a
-// #include macro needs its quotes; with plain tokenizing (the ESP cores') an interior
-// quoted run's quotes are dropped, the behaviour the ESP goldens pin.
+// A quoted run enclosing a whole token ("-I…", or the recipes' '-DUSB_MANUFACTURER="…"')
+// loses its enclosing quotes in both modes. With keepQuotes, a quoted run inside a token
+// keeps its quotes: a recipe-driven core writes its macro values plainly quoted
+// (-DVARIANT_H="…", -DBOARD_NAME="…") and a #include macro needs its quotes; with plain
+// tokenizing (the ESP cores') an interior quoted run's quotes are dropped, the behaviour
+// the ESP goldens pin.
 func splitFlags(line string, keepQuotes bool) []string {
 	var tokens []string
 	var token strings.Builder
-	quoted := false // inside a quoted run
-	quotes := 0     // structural quote characters seen in the current token
+	quoted := false  // inside a quoted run
+	quote := byte(0) // the character that opened the run
+	singles, doubles := 0, 0
 	flush := func() {
 		if token.Len() == 0 {
+			singles, doubles = 0, 0
 			return
 		}
 		tok := token.String()
-		if quotes == 2 && tok[0] == '"' && tok[len(tok)-1] == '"' {
-			// The token is one quoted run: the enclosing quotes are the
-			// tokenization's, not the value's.
+		// A token one quoted run encloses loses the enclosing quotes in both
+		// modes: they are the tokenization's, not the value's — the recipes
+		// quote whole tokens with single quotes ('-DNAME="value"') and whole
+		// paths with double quotes ("-I…").
+		if singles == 2 && tok[0] == '\'' && tok[len(tok)-1] == '\'' {
+			tok = tok[1 : len(tok)-1]
+		} else if doubles == 2 && tok[0] == '"' && tok[len(tok)-1] == '"' {
 			tok = tok[1 : len(tok)-1]
 		}
 		if tok != "" {
 			tokens = append(tokens, tok)
 		}
 		token.Reset()
-		quotes = 0
+		singles, doubles = 0, 0
 	}
 	for i := 0; i < len(line); i++ {
 		r := line[i]
@@ -336,12 +355,26 @@ func splitFlags(line string, keepQuotes bool) []string {
 		case r == '\\' && i+1 < len(line) && line[i+1] == '"':
 			token.WriteString(`\"`)
 			i++
-		case r == '"':
-			quoted = !quoted
-			if keepQuotes {
-				token.WriteByte(r)
+		case r == '"' || r == '\'':
+			if quoted && r != quote {
+				// The other quote character inside a run is part of the value.
+				if keepQuotes {
+					token.WriteByte(r)
+				}
+			} else {
+				quoted = !quoted
+				if quoted {
+					quote = r
+				}
+				if keepQuotes {
+					token.WriteByte(r)
+				}
 			}
-			quotes++
+			if r == '\'' {
+				singles++
+			} else {
+				doubles++
+			}
 		case (r == ' ' || r == '\t' || r == '\n' || r == '\r') && !quoted:
 			flush()
 		default:
@@ -518,39 +551,50 @@ func (c *core) flagsFromTokens(tokens []string, keepQuotes bool) (defines, inclu
 	return defines, includes, toolLabels, nil
 }
 
-// escapeDefineQuotes escapes the plain double quotes of a define's value. Bazel unquotes
-// a cc define's value the way a shell would (a backslash-escaped quote reaches the
-// compiler as a quote, a plain quote is eaten as a delimiter), so a macro value that
-// must carry quotes — STM32duino's build.info.flags write -DVARIANT_H="…" for the
-// #include VARIANT_H — goes to the compiler in the escaped form the recipes themselves
-// use.
+// escapeDefineQuotes escapes the plain double quotes of a define's value — and the
+// spaces inside the quoted value. Bazel unquotes a cc define's value the way a shell
+// would (a backslash-escaped quote reaches the compiler as a quote, a plain quote is
+// eaten as a delimiter, an unescaped space splits the definition into tokens), so a
+// macro value that must carry quotes — STM32duino's build.info.flags write
+// -DVARIANT_H="…" for the #include VARIANT_H — goes to the compiler in the escaped form
+// the recipes themselves use, and a quoted value with spaces in it
+// (-DUSB_PRODUCT="Feather nRF52840 Express") stays one definition.
 func escapeDefineQuotes(define string) string {
 	if !strings.Contains(define, `"`) {
 		return define
 	}
 	var b strings.Builder
+	inQuotes := false
 	for i := 0; i < len(define); i++ {
-		if define[i] == '"' && (i == 0 || define[i-1] != '\\') {
+		switch ch := define[i]; {
+		case ch == '\\' && i+1 < len(define) && define[i+1] == '"':
+			// Already escaped in the recipe: it reaches the compiler as is.
 			b.WriteString(`\"`)
-			continue
+			i++
+		case ch == '"':
+			inQuotes = !inQuotes
+			b.WriteString(`\"`)
+		case ch == ' ' && inQuotes:
+			b.WriteString(`\ `)
+		default:
+			b.WriteByte(ch)
 		}
-		b.WriteByte(define[i])
 	}
 	return b.String()
 }
 
 // includeTarget classifies an include directory of a compile: the include path relative
 // to the core when it lives inside it (the directory exists in the core package), the
-// BUILD label of the mapped tool providing it when it lives under
-// {runtime.tools.<name>.path}, or "" (skipped) when it is the sketch's own directory
-// ({build.source.path} — the consumer's package, not the core's).
+// BUILD label of a mapped submodule or tool when it lives under one, or "" (skipped)
+// when it is the sketch's own directory ({build.source.path} — the consumer's package,
+// not the core's).
 //
 // A directory the core package does not carry is outside it even when its path lies
 // under the core — STM32duino's cores/arduino/api is a git submodule, empty in the
-// release archive — and must be mapped: --tool keys are either tool package names
-// ({runtime.tools.<name>.path}…) or path prefixes relative to the core. The longest
-// matching prefix wins. A directory that is neither is an error: an include directory
-// nothing provides would only fail the compile later, with less to go on.
+// release archive — and must be mapped: --tool and --submodule keys are either tool
+// package names ({runtime.tools.<name>.path}…) or path prefixes relative to the core.
+// The longest matching prefix wins. A directory that is neither is an error: an include
+// directory nothing provides would only fail the compile later, with less to go on.
 func (c *core) includeTarget(dir string) (include, label string, err error) {
 	if strings.Contains(dir, "{build.source.path}") {
 		return "", "", nil
@@ -564,13 +608,25 @@ func (c *core) includeTarget(dir string) (include, label string, err error) {
 		}
 		return "", label, nil
 	}
+	// An absolute directory ({runtime.platform.path}/libraries/…) is judged
+	// core-relative: the submodule and tool paths the mappings name are relative
+	// to the core.
+	dir = c.rel(dir)
+	// A mapped submodule wins before the existence check: its directory exists in
+	// the core package but is empty (the submodule's content is not in the
+	// release archive).
+	for key, label := range c.submodules {
+		if dir == key || strings.HasPrefix(dir, key+"/") {
+			return "", label, nil
+		}
+	}
 	if !strings.Contains(dir, "{") {
 		// A relative directory may climb out and back (…/cores/arduino/../../libraries):
 		// judge and emit the cleaned path.
 		dir = filepath.Clean(dir)
 	}
 	if c.resolve(dir).Exist() {
-		return c.rel(dir), "", nil
+		return dir, "", nil
 	}
 	best := ""
 	for key := range c.tools {
@@ -608,8 +664,13 @@ func (c *core) compileFlags() (common, cxxOnly, cOnly []string, err error) {
 		return nil, nil, nil, err
 	}
 	inCpp := map[string]bool{}
-	for _, token := range cTokens {
+	for i := 0; i < len(cTokens); i++ {
+		token := cTokens[i]
 		if dropped(token) || includeFlag(token) || placeholderFlag(token) {
+			continue
+		}
+		if linkOnly(token) {
+			i++ // the flag's argument is skipped with it
 			continue
 		}
 		if cppSet[token] {
@@ -619,8 +680,12 @@ func (c *core) compileFlags() (common, cxxOnly, cOnly []string, err error) {
 			cOnly = append(cOnly, token)
 		}
 	}
-	for _, token := range cppTokens {
-		if dropped(token) || inCpp[token] || includeFlag(token) || placeholderFlag(token) {
+	for i := 0; i < len(cppTokens); i++ {
+		token := cppTokens[i]
+		if dropped(token) || inCpp[token] || linkOnly(token) || includeFlag(token) || placeholderFlag(token) {
+			if linkOnly(token) {
+				i++ // the flag's argument is skipped with it
+			}
 			continue
 		}
 		cxxOnly = append(cxxOnly, token)
@@ -644,6 +709,14 @@ func dropped(flag string) bool {
 		flag == "-MMD" || flag == "-c"
 }
 
+// linkOnly is a link-only flag of the compile flags' line (-u _printf_float of the
+// Adafruit nRF52 core's build.float_flags, which its compile and link recipes share):
+// the compile does not use it, the generated :core's linkopts carry it from the link
+// recipe. It takes an argument, which the caller skips with it.
+func linkOnly(token string) bool {
+	return token == "-u"
+}
+
 // includeFlag is a compile flag that names an include directory (-I, -iprefix,
 // -iwithprefixbefore): the generated core declares its include directories itself
 // (the :core target's includes), not in the cc.target snippet.
@@ -658,12 +731,15 @@ type sdkLib struct {
 	archive string // the archive path relative to the core, e.g. "tools/sdk/lib/libfoo.a"
 }
 
-// libToken is one token of compiler.c.elf.libs in recipe order: a prebuilt SDK library
-// the -L search path resolved inside the core, or a flag kept as a link option (the
-// -lgcc and -lstdc++ the core does not ship).
+// libToken is one token of compiler.c.elf.libs (or of a combine recipe's link group) in
+// recipe order: a prebuilt SDK library the -L search path resolved to inside the core, a
+// library a mapped tool provides (its archive lives under the tool's path, outside the
+// core — the label's cc_library carries it), or a flag kept as a link option (the -lgcc
+// and -lstdc++ the core does not ship).
 type libToken struct {
-	lib *sdkLib
-	raw string
+	lib  *sdkLib
+	tool string
+	raw  string
 }
 
 // searchDirs extracts a token stream's -L options (the library and linker-script search
@@ -780,6 +856,12 @@ func (c *core) linkFlags() (linkopts, ldScripts []string, libs []sdkLib, libToke
 		}
 		archive := c.resolveIn(searchDirs, "lib"+name+".a")
 		if archive == "" {
+			if label := c.toolLibProvider(searchDirs); label != "" {
+				// The library's search directory lies under a mapped tool's
+				// path: the tool's cc_library provides it.
+				libTokens = append(libTokens, libToken{tool: label})
+				continue
+			}
 			libTokens = append(libTokens, libToken{raw: token})
 			continue
 		}
@@ -790,6 +872,42 @@ func (c *core) linkFlags() (linkopts, ldScripts []string, libs []sdkLib, libToke
 		libTokens = append(libTokens, libToken{lib: &sdkLib{name: name, archive: archive}})
 	}
 	return linkopts, ldScripts, libs, libTokens, nil
+}
+
+// toolLibProvider returns the BUILD label of the mapped tool whose path one of the -L
+// search directories names, or "" when none does: a library the -l options cannot
+// resolve inside the core but whose search directory lies under a mapped tool's path
+// ({runtime.tools.<name>.path}…) is provided by that tool's cc_library — the label
+// joins the generated :core's deps.
+func (c *core) toolLibProvider(dirs []string) string {
+	for _, dir := range dirs {
+		if name, ok := toolOf(dir); ok {
+			if label, mapped := c.tools[name]; mapped {
+				return label
+			}
+			continue
+		}
+		dir = c.rel(dir)
+		if strings.Contains(dir, "{") {
+			continue
+		}
+		best := ""
+		for key := range c.tools {
+			if strings.HasPrefix(key, "{runtime.tools.") {
+				continue // tool package names are matched above, through toolOf
+			}
+			if !strings.HasPrefix(dir, key) {
+				continue
+			}
+			if key == dir || (len(key) > len(best) && strings.HasPrefix(dir[len(key):], "/")) {
+				best = key
+			}
+		}
+		if best != "" {
+			return c.tools[best]
+		}
+	}
+	return ""
 }
 
 // ldScriptTarget is a linker script exposed as its own BUILD target: the $(execpath) of
@@ -959,6 +1077,12 @@ func (c *core) recipeLinkFlags() (linkopts, ldScripts []string, libs []sdkLib, l
 			}
 			archive := c.resolveIn(searchDirs, "lib"+name+".a")
 			if archive == "" {
+				if label := c.toolLibProvider(searchDirs); label != "" {
+					// The library's search directory lies under a mapped
+					// tool's path: the tool's cc_library provides it.
+					libTokens = append(libTokens, libToken{tool: label})
+					continue
+				}
 				// Not inside the core: the compiler driver finds it — newlib's
 				// libc, libm, libgcc, libstdc++.
 				emit(token)

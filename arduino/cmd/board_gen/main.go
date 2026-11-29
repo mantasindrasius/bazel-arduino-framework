@@ -34,6 +34,7 @@ func run() error {
 
 	menus := menuFlags{}
 	tools := toolFlags{}
+	submodules := toolFlags{}
 	core := flag.String("core", "", "the extracted core package's directory (holds boards.txt and platform.txt)")
 	board := flag.String("board", "", "the boards.txt board id to generate for")
 	ccTarget := flag.String("cc-target", "", "the cc.target whose toolchain runs the core's prelink hooks (required when the core preprocesses linker scripts)")
@@ -42,6 +43,7 @@ func run() error {
 	out := flag.String("out", "", "the BUILD file to write (required unless --list-boards)")
 	flag.Var(&menus, "menu", "a menu option to select, as <menu>=<option> (repeatable)")
 	flag.Var(&tools, "tool", "the BUILD label providing a tool package's headers, as <name>=<label> (repeatable): an include directory under {runtime.tools.<name>.path} is outside the core and is carried as a dep on the label")
+	flag.Var(&submodules, "submodule", "the BUILD label pinned at a git submodule of the core, as <dir>=<label> (repeatable): the submodule's directory is empty in the release archive; include directories under it are carried as a dep on the label, and the generated BUILD file declares :core_headers for the label's cc_library to depend on")
 	flag.Parse()
 
 	if *core == "" {
@@ -67,12 +69,13 @@ func run() error {
 	}
 
 	res, err := boardgen.Generate(boardgen.Options{
-		CoreDir:  *core,
-		Board:    *board,
-		Menu:     menus,
-		CcTarget: *ccTarget,
-		Arch:     *arch,
-		Tools:    tools,
+		CoreDir:    *core,
+		Board:      *board,
+		Menu:       menus,
+		CcTarget:   *ccTarget,
+		Arch:       *arch,
+		Tools:      tools,
+		Submodules: submodules,
 	})
 	if err != nil {
 		return err

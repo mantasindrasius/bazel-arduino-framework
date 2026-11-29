@@ -12,7 +12,14 @@ section, its linker scripts and libraries in the combine recipe). A core whose
 linking hooks preprocess its linker
 scripts with the toolchain's compiler (the ESP8266 shape) gets one
 `prelink_ld` target per script in the generated BUILD, and its `-T` options
-name those targets. `arduino_library` wraps a third-party library as a
+name those targets. A core whose `-T` linker script pulls its siblings in
+with `INCLUDE` (the Adafruit nRF52 shape — ld searches INCLUDE files in the
+current directory and the `-L` directories only) gets all the scripts copied
+into one flat `:ld_dir` tree artifact the link `-L`s, and a git submodule of
+the core (empty in the release archive) is mapped with `--submodule` onto the
+label pinned at its commit — the generated BUILD declares `:core_headers`,
+the core's headers-only view, for the mapped library to compile against.
+`arduino_library` wraps a third-party library as a
 `cc_library` following the Arduino library layout. `arduino_firmware` turns a
 sketch ELF into a flashable image with a hermetic esptool, and the thin
 `arduino_project` macro gives a sketch one target that expands to the ELF, the
@@ -79,7 +86,11 @@ and `-g*` flags are left to Bazel's compilation mode. Go is compiled by
   `cores/arduino/api` submodule) are carried as deps on the BUILD labels
   `--tool` maps them to. A recipe-driven core's macro values keep their
   quotes and are re-escaped for Bazel; the ESP cores' tokenizing drops them,
-  the behaviour their goldens pin.
+  the behaviour their goldens pin. A git submodule of the core is mapped the
+  same way (`--submodule <dir>=<label>`): its directory is empty in the
+  release archive, so the mapping wins before the existence check, and the
+  generated BUILD declares the core's headers-only view (`:core_headers`)
+  the mapped library's compiles depend on.
 - `arduino_library` detects the library layout the Arduino builder does:
   `src/` present (1.5 format: recursive under `src/`, include dir `src`),
   otherwise the legacy flat layout (root plus `utility/`, include dirs `.`
@@ -101,8 +112,8 @@ and `-g*` flags are left to Bazel's compilation mode. Go is compiled by
 ```sh
 bazel run @bazel_cc_hermetic//arduino:board_gen -- \
     --core <dir> --board <id> [--menu <menu>=<option> ...] \
-    [--arch <arch>] [--tool <name>=<label> ...] [--cc-target <name>] \
-    [--list-boards] --out <file>
+    [--arch <arch>] [--tool <name>=<label> ...] [--submodule <dir>=<label> ...] \
+    [--cc-target <name>] [--list-boards] --out <file>
 ```
 
 - `--core` — the extracted core package's directory (holds `boards.txt` and
@@ -117,6 +128,11 @@ bazel run @bazel_cc_hermetic//arduino:board_gen -- \
   `{runtime.tools.<name>.path}` is outside the core and is carried as a dep
   on the label. An include directory that names an unmapped tool is an error
   naming the tool, not a broken include path.
+- `--submodule` — the BUILD label pinned at a git submodule of the core, as
+  `<dir>=<label>`, repeatable: the submodule's directory is empty in the
+  release archive, so include directories under it are carried as a dep on
+  the label before the existence check, and the generated BUILD file declares
+  `:core_headers` for the label's `cc_library` to depend on.
 - `--cc-target` — the consumer's `cc.target` whose toolchain runs the core's
   prelink hooks; required when the core preprocesses linker scripts
   (`recipe.hooks.linking.prelink.*`), unused otherwise.
@@ -127,7 +143,18 @@ The generated `BUILD` file contains `:core` (core + variant sources, SDK
 headers, the recipe's defines and includes, the recipe's link group over the
 SDK archives, `alwayslink`), `:ld_scripts`, `:sdk_libs`, one `cc_import` per
 resolved prebuilt SDK library, and one `cc_library` per bundled
-`libraries/<name>`. On a recipe-driven core the defines and include
+`libraries/<name>`. When a core has mapped submodules it also declares
+`:core_headers` — the core's headers-only view the mapped libraries compile
+against, since `:core` itself depends on them — and emits the legacy-layout
+bundled libraries (headers at the library root, deps on `:core_headers` and
+the submodule labels) beside the 1.5-layout ones; a `-l` the recipes name but
+the core never ships, whose search directory lies under a mapped tool's path
+(the `-larm_cortexM4lf_math` of the Adafruit CMSIS-DSP recipes), emits no
+broken flag — the mapped tool's label joins `:core`'s deps instead. When a
+linker script pulls its siblings in with `INCLUDE`, the generated file copies
+every script into one flat `:ld_dir` tree artifact (`file_dir`): the link
+`-L`s it and takes the `-T` script out of it. On a recipe-driven core the
+defines and include
 directories come from the compile recipe's flags section, a macro value keeps
 its quotes (re-escaped for Bazel's `$(...)`-safe quoting), the tool-package
 include directories arrive as deps on the labels `--tool` mapped them to, and
@@ -455,6 +482,65 @@ Renode (`stm32f412`). The QEMU test's binary alone links a no-op
 `SystemClock_Config` override (QEMU's F405 machine has no RCC model); the
 shipped sketch and the Renode test run the board's real clock config.
 
+The same generator covers the Adafruit nRF52 core (1.7.0, recipe-driven like
+STM32duino), whose board menus select the SoftDevice and whose `-T` linker
+script pulls its siblings in with `INCLUDE`:
+
+```sh
+# once, in the workspace that vendors the core:
+bazel run @bazel_cc_hermetic//arduino:board_gen -- \
+    --core external/adafruit_nrf52 --board feather52840 \
+    --arch nRF52 \
+    --tool CMSIS-5.7.0=@cmsis_6//:cmsis \
+    --submodule libraries/Adafruit_TinyUSB_Arduino=@adafruit_tinyusb//:tinyusb \
+    --menu softdevice=s140v6 --menu debug=l0 --menu debug_output=serial \
+    --out core.BUILD
+```
+
+`--arch nRF52` is the platform's architecture (the mcu is `nrf52840`);
+`--submodule` maps the TinyUSB submodule (empty in the release archive) onto
+the label pinned at the commit the 1.7.0 tag records — the generated BUILD
+declares `:core_headers` for it, and emits the core's legacy-layout bundled
+libraries (`SPI`, `Wire`, …) that the submodule's sources call into. The
+INCLUDE'd linker scripts (the `-T` script `nrf52840_s140_v6.ld` INCLUDEs
+`nrf52_common.ld`) are copied into the generated `:ld_dir` flat tree, which
+the link `-L`s and takes the `-T` script out of.
+
+```starlark
+# BUILD.bazel — the sketch as the imageless wiring arduino_project expands to
+# for its _elf target (the macro's arduino_firmware assembles esptool images
+# for esp32/esp8266 only; the nRF52 image path — nrfutil DFU — is out of
+# scope, see docs/todo/2026-11-28-arduino-project-esp-image-only.md):
+cc_binary(
+    name = "sketch_sketch",
+    srcs = ["src/main.cpp"],
+    deps = ["@adafruit_nrf52//:core"],
+    additional_linker_inputs = ["@adafruit_nrf52//:ld_scripts"],
+    target_compatible_with = [
+        "@platforms//cpu:armv7e-mf",
+        "@platforms//os:none",
+    ],
+)
+
+cc_target_binary(
+    name = "sketch_elf",
+    binary = ":sketch_sketch",
+    target = "nrf52840",
+)
+```
+
+A fifth worked example lives in
+[`examples/arduino_nrf52`](../../examples/arduino_nrf52): the generated
+Feather nRF52840 Express core BUILD is checked in, an `sh_test` fails when it
+drifts from what the tool would write today, and the sketch's ELF is ARM
+(machine 40) with its vectors at 0x00026000 and RAM from 0x20006000 — the app
+sits above the SoftDevice S140 6.1.1 — and `setup`/`loop` defined with C
+linkage (the Adafruit core's `Arduino.h` declares them inside `extern "C"`).
+The sketch prints on `Serial1` (UARTE0) in Renode (`nrf52840`), which loads
+the core's bootloader+SoftDevice hex before the app ELF: the app calls the
+SoftDevice's `sd_*` SVCs. `Serial` (USB CDC, the TinyUSB device path) is not
+exercised — Renode has no USB device model.
+
 ## Acceptance Criteria
 
 ### Functional
@@ -562,6 +648,27 @@ shipped sketch and the Renode test run the board's real clock config.
   `netduinoplus2` prints the sketch's line on USART2 (serial index 1).
 - ✅ **Completed**: `examples/arduino_stm32//:sketch_renode_uart_test` —
   Renode's `stm32f412` prints the sketch's line on `usart2`.
+- ✅ **Completed**: `//arduino:board_gen_submodule_test` — the submodule
+  mapping maps an empty-in-the-archive submodule directory before the
+  existence check, the generated BUILD declares `:core_headers` for the
+  mapped library, the legacy-layout bundled libraries are emitted beside the
+  1.5-layout ones, a `-l` whose search directory lies under a mapped tool's
+  path is provided by the tool's label instead of a broken flag, a linker
+  script's `INCLUDE` siblings join the link through the flat `:ld_dir` tree,
+  and the single-quote and define-space tokenizing the Adafruit recipes use
+  round-trips.
+- ✅ **Completed**: `examples/arduino_nrf52//:generated_core_up_to_date_test`
+  — the checked-in generated BUILD matches what the tool writes today.
+- ✅ **Completed**: `examples/arduino_nrf52//:sketch_elf_machine_test` /
+  `sketch_vectors_test` — the sketch ELF is ARM (machine 40) with vectors at
+  0x00026000 (the SoftDevice S140 6.1.1 application start), RAM from
+  0x20006000.
+- ✅ **Completed**: `examples/arduino_nrf52//:sketch_elf_test` — the ELF's
+  symbol table defines the sketch's `setup`/`loop` (C linkage: the Adafruit
+  core's `Arduino.h` declares them inside `extern "C"`).
+- ✅ **Completed**: `examples/arduino_nrf52//:sketch_renode_uart_test` —
+  Renode's `nrf52840` prints the sketch's line on `uart0`, with the core's
+  bootloader+SoftDevice hex loaded before the app ELF.
 
 ### Hermeticity
 
@@ -581,12 +688,19 @@ shipped sketch and the Renode test run the board's real clock config.
 - The ESP8266 support is `nodemcuv2`-style boards only (one variant, one
   flash-size menu option tested).
 - `arduino_project` cannot express a board without an ESP flash image (its
-  `arduino_firmware` assembles esptool images for esp32/esp8266 only): a
-  non-ESP example — `examples/arduino_stm32` — writes the imageless wiring
-  the macro itself expands to for its `_elf` target. When a PR owning
-  `arduino/firmware.bzl` adds a non-esptool image mode, the example goes back
-  to a single `arduino_project` call
+  `arduino_firmware` assembles esptool images for esp32/esp8266 only):
+  non-ESP examples — `examples/arduino_stm32`, `examples/arduino_nrf52` —
+  write the imageless wiring the macro itself expands to for its `_elf`
+  target. When a PR owning `arduino/firmware.bzl` adds a non-esptool image
+  mode, the examples go back to a single `arduino_project` call
   (`docs/todo/2026-11-28-arduino-project-esp-image-only.md`).
+- `examples/arduino_nrf52` runs on Linux only (Renode, which publishes no
+  macOS build) and stops at `Serial1` (UARTE0): the TinyUSB USB-CDC `Serial`
+  path needs a USB device model the emulator lacks. The `Adafruit_nRFCrypto`
+  submodule stays pinned-only — nothing the example builds reaches it (only
+  the BLE bundled libraries use it); the first BLE sketch wires it with
+  `--submodule`, as TinyUSB is
+  (`docs/deferred-answers/2026-11-28-arduino-n8-nrfcrypto-pinned-only.md`).
 - The emulated radio stops at the SPI register file and FIFO capture: real
   RF behaviour (airtime, range, interrupts) is not tested.
 

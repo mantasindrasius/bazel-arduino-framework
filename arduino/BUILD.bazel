@@ -2,10 +2,10 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["defs.bzl"])
+exports_files(["defs.bzl", "file_dir.bzl"])
 
 # bazel run @bazel_cc_hermetic//arduino:board_gen -- --core <dir> --board <id> \
-#     [--menu <menu>=<option> ...] [--cc-target <name>] [--list-boards] --out <file>
+#     [--menu <menu>=<option> ...] [--submodule <dir>=<label>] [--cc-target <name>] [--list-boards] --out <file>
 alias(
     name = "board_gen",
     actual = "//arduino/cmd/board_gen",
@@ -45,4 +45,5 @@ _TESTDATA = glob(["testdata/**"])
     "shared_variant",
     "list",
     "stm32",
+    "submodule",
 ]]
