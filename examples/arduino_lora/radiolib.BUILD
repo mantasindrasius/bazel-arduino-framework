@@ -1,5 +1,5 @@
 # RadioLib 8.0.0 — one archive, two builds.
-load("@bazel_cc_hermetic//arduino:defs.bzl", "arduino_library")
+load("@bazel_arduino_framework//arduino:defs.bzl", "arduino_library")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
 package(default_visibility = ["//visibility:public"])

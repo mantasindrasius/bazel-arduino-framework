@@ -120,7 +120,7 @@ and `-g*` flags are left to Bazel's compilation mode. Go is compiled by
 ### The generator
 
 ```sh
-bazel run @bazel_cc_hermetic//arduino:board_gen -- \
+bazel run @bazel_arduino_framework//arduino:board_gen -- \
     --core <dir> --board <id> [--menu <menu>=<option> ...] \
     [--arch <arch>] [--tool <name>=<label> ...] [--submodule <dir>=<label> ...] \
     [--cc-target <name>] [--list-boards] --out <file>
@@ -391,7 +391,7 @@ selected by the exec platform; a host downloads only its own archive.
 
 ```sh
 # once, in the workspace that vendors the core:
-bazel run @bazel_cc_hermetic//arduino:board_gen -- \
+bazel run @bazel_arduino_framework//arduino:board_gen -- \
     --core external/esp32_core --board esp32 \
     --menu PartitionScheme=min_spiffs --out esp32_core.BUILD
 ```
@@ -451,7 +451,7 @@ only as an ELF:
 
 ```sh
 # once, in the workspace that vendors the core:
-bazel run @bazel_cc_hermetic//arduino:board_gen -- \
+bazel run @bazel_arduino_framework//arduino:board_gen -- \
     --core external/esp32_core --board esp32 \
     --menu PartitionScheme=default --out core.BUILD
 ```
@@ -487,7 +487,7 @@ and the sketch passes the core's `eboot` bootloader:
 
 ```sh
 # once, in the workspace that vendors the core:
-bazel run @bazel_cc_hermetic//arduino:board_gen -- \
+bazel run @bazel_arduino_framework//arduino:board_gen -- \
     --core external/esp8266_core --board nodemcuv2 \
     --menu eesz=4M2M --cc-target esp8266 --out core.BUILD
 ```
@@ -541,7 +541,7 @@ and its board part number is a menu:
 
 ```sh
 # once, in the workspace that vendors the core:
-bazel run @bazel_cc_hermetic//arduino:board_gen -- \
+bazel run @bazel_arduino_framework//arduino:board_gen -- \
     --core external/stm32duino --board Nucleo_64 \
     --arch STM32 \
     --tool CMSIS-6.3.0=@cmsis_6//:cmsis \
@@ -597,7 +597,7 @@ script pulls its siblings in with `INCLUDE`:
 
 ```sh
 # once, in the workspace that vendors the core:
-bazel run @bazel_cc_hermetic//arduino:board_gen -- \
+bazel run @bazel_arduino_framework//arduino:board_gen -- \
     --core external/adafruit_nrf52 --board feather52840 \
     --arch nRF52 \
     --tool CMSIS-5.7.0=@cmsis_6//:cmsis \

@@ -1,4 +1,4 @@
-load("@bazel_cc_hermetic//arduino:defs.bzl", "arduino_project")
+load("@bazel_arduino_framework//arduino:defs.bzl", "arduino_project")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 CHECKS = "@bazel_cc_hermetic//tests/checks"
@@ -81,7 +81,7 @@ sh_test(
     name = "generated_core_up_to_date_test",
     srcs = ["tests/core_up_to_date.sh"],
     args = [
-        "$(rootpath @bazel_cc_hermetic//arduino:board_gen)",
+        "$(rootpath @bazel_arduino_framework//arduino:board_gen)",
         "$(rootpath :core.BUILD)",
         "$(rootpath @adafruit_nrf52//:platform.txt)",
         "--board",
@@ -108,7 +108,7 @@ sh_test(
         "@adafruit_nrf52//:core_dir",
         "@adafruit_nrf52//:boards.txt",
         "@adafruit_nrf52//:platform.txt",
-        "@bazel_cc_hermetic//arduino:board_gen",
+        "@bazel_arduino_framework//arduino:board_gen",
     ],
 )
 

@@ -1,4 +1,4 @@
-load("@bazel_cc_hermetic//arduino:defs.bzl", "arduino_project", "arduino_sketch")
+load("@bazel_arduino_framework//arduino:defs.bzl", "arduino_project", "arduino_sketch")
 load("@bazel_cc_hermetic//cc:defs.bzl", "cc_target_binary")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
@@ -116,7 +116,7 @@ sh_test(
     name = "generated_core_up_to_date_test",
     srcs = ["tests/core_up_to_date.sh"],
     args = [
-        "$(rootpath @bazel_cc_hermetic//arduino:board_gen)",
+        "$(rootpath @bazel_arduino_framework//arduino:board_gen)",
         "$(rootpath :core.BUILD)",
         "$(rootpath @stm32duino//:platform.txt)",
         "--board",
@@ -139,7 +139,7 @@ sh_test(
         # The whole extracted core: the generator reads its tree (the bundled
         # libraries' src/ directories, the linker scripts) when it re-runs.
         "@stm32duino//:core_dir",
-        "@bazel_cc_hermetic//arduino:board_gen",
+        "@bazel_arduino_framework//arduino:board_gen",
         "@stm32duino//:boards.txt",
         "@stm32duino//:platform.txt",
     ],

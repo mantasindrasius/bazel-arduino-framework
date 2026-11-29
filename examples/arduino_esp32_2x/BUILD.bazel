@@ -1,4 +1,4 @@
-load("@bazel_cc_hermetic//arduino:defs.bzl", "arduino_project")
+load("@bazel_arduino_framework//arduino:defs.bzl", "arduino_project")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 CHECKS = "@bazel_cc_hermetic//tests/checks"
@@ -62,7 +62,7 @@ sh_test(
     name = "generated_core_up_to_date_test",
     srcs = ["tests/core_up_to_date.sh"],
     args = [
-        "$(rootpath @bazel_cc_hermetic//arduino:board_gen)",
+        "$(rootpath @bazel_arduino_framework//arduino:board_gen)",
         "$(rootpath :core.BUILD)",
         "$(rootpath @esp32_core//:platform.txt)",
         "--board",
@@ -74,7 +74,7 @@ sh_test(
     ],
     data = [
         ":core.BUILD",
-        "@bazel_cc_hermetic//arduino:board_gen",
+        "@bazel_arduino_framework//arduino:board_gen",
         "@esp32_core//:core_dir",
         "@esp32_core//:platform.txt",
         "@esp32_core//:boards.txt",
