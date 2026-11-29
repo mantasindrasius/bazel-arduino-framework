@@ -1,9 +1,17 @@
 module(name = "example_arduino_esp8266")
 
-bazel_dep(name = "bazel_cc_hermetic", version = "0.0.0")
+bazel_dep(name = "bazel_arduino_framework", version = "0.0.0")
 local_path_override(
-    module_name = "bazel_cc_hermetic",
+    module_name = "bazel_arduino_framework",
     path = "../..",
+)
+
+# bazel_cc_hermetic is not on the BCR: pinned at the commit this module was split from.
+bazel_dep(name = "bazel_cc_hermetic", version = "0.0.0")
+git_override(
+    module_name = "bazel_cc_hermetic",
+    commit = "5960394992d814b7fe33c316507b6e88360bc6b3",
+    remote = "https://github.com/mantasindrasius/bazel-cc-hermetic.git",
 )
 
 bazel_dep(name = "platforms", version = "1.1.0")
@@ -21,7 +29,6 @@ cc.archive(
     strip_prefix = "xtensa-lx106-elf",
     urls = ["https://github.com/earlephilhower/esp-quick-toolchain/releases/download/3.0.4-gcc10.3/x86_64-linux-gnu.xtensa-lx106-elf-1757bed.210717.tar.gz"],
 )
-
 cc.archive(
     name = "xtensa_lx106_gcc",
     host = "macos-x86_64",
@@ -38,7 +45,6 @@ cc.archive(
     strip_prefix = "xtensa-lx106-elf",
     urls = ["https://github.com/earlephilhower/esp-quick-toolchain/releases/download/3.0.4-gcc10.3/x86_64-apple-darwin14.xtensa-lx106-elf-1757bed.210717.tar.gz"],
 )
-
 cc.compiler(
     name = "xtensa_lx106_gcc",
     archive = "xtensa_lx106_gcc",
@@ -57,7 +63,6 @@ cc.archive(
     strip_prefix = "zig-x86_64-linux-0.17.1",
     urls = ["https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz"],
 )
-
 cc.archive(
     name = "zig",
     host = "macos-aarch64",
@@ -65,7 +70,6 @@ cc.archive(
     strip_prefix = "zig-aarch64-macos-0.17.1",
     urls = ["https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz"],
 )
-
 cc.archive(
     name = "zig",
     host = "macos-x86_64",
@@ -73,7 +77,6 @@ cc.archive(
     strip_prefix = "zig-x86_64-macos-0.17.1",
     urls = ["https://ziglang.org/download/0.17.1/zig-x86_64-macos-0.17.1.tar.xz"],
 )
-
 cc.compiler(
     name = "zig",
     archive = "zig",
@@ -90,7 +93,6 @@ cc.target(
     ],
     triple = "x86_64-linux-gnu.2.28",
 )
-
 cc.target(
     name = "macos_aarch64",
     compiler = "zig",
@@ -100,7 +102,6 @@ cc.target(
     ],
     triple = "aarch64-macos",
 )
-
 cc.target(
     name = "macos_x86_64",
     compiler = "zig",
@@ -117,8 +118,6 @@ cc.target(
 cc.target(
     name = "esp8266",
     compiler = "xtensa_lx106_gcc",
-    freestanding = True,
-    static_cxx_runtime = False,
     copts = [
         "-w",
         "-Werror=return-type",
@@ -137,12 +136,14 @@ cc.target(
         "-fno-rtti",
         "-std=gnu++17",
     ],
+    freestanding = True,
     # compiler.S.flags adds -I<toolchain>/include/ — the xtensa arch headers the
     # assembly sources include (xtensa/coreasm.h); include_dirs renders it as an
     # -isystem of the compiler archive.
     include_dirs = [
         "include",
     ],
+    static_cxx_runtime = False,
     target_compatible_with = [
         "@platforms//cpu:xtensa",
         "@platforms//os:none",
@@ -150,7 +151,6 @@ cc.target(
     tool_prefix = "xtensa-lx106-elf-",
     triple = "xtensa-lx106-elf",
 )
-
 use_repo(cc, "cc_toolchains")
 
 register_toolchains("@cc_toolchains//:all")
@@ -170,7 +170,7 @@ http_archive(
 http_archive(
     name = "pubsubclient",
     build_file_content = """
-load("@bazel_cc_hermetic//arduino:defs.bzl", "arduino_library")
+load("@bazel_arduino_framework//arduino:defs.bzl", "arduino_library")
 
 arduino_library(
     name = "pubsubclient",

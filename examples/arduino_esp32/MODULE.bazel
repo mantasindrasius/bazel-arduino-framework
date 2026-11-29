@@ -1,9 +1,17 @@
 module(name = "example_arduino_esp32")
 
-bazel_dep(name = "bazel_cc_hermetic", version = "0.0.0")
+bazel_dep(name = "bazel_arduino_framework", version = "0.0.0")
 local_path_override(
-    module_name = "bazel_cc_hermetic",
+    module_name = "bazel_arduino_framework",
     path = "../..",
+)
+
+# bazel_cc_hermetic is not on the BCR: pinned at the commit this module was split from.
+bazel_dep(name = "bazel_cc_hermetic", version = "0.0.0")
+git_override(
+    module_name = "bazel_cc_hermetic",
+    commit = "5960394992d814b7fe33c316507b6e88360bc6b3",
+    remote = "https://github.com/mantasindrasius/bazel-cc-hermetic.git",
 )
 
 bazel_dep(name = "platforms", version = "1.1.0")
@@ -20,13 +28,11 @@ cc.archive(
     strip_prefix = "xtensa-esp32-elf",
     urls = ["https://github.com/espressif/arduino-esp32/releases/download/1.0.5-rc5/xtensa-esp32-elf-linux64-1.22.0-97-gc752ad5-5.2.0.tar.gz"],
 )
-
 cc.compiler(
     name = "xtensa_esp32_gcc",
     archive = "xtensa_esp32_gcc",
     family = "gcc",
 )
-
 cc.target(
     name = "esp32",
     compiler = "xtensa_esp32_gcc",
@@ -63,7 +69,6 @@ cc.target(
     tool_prefix = "xtensa-esp32-elf-",
     triple = "xtensa-esp32-elf",
 )
-
 use_repo(cc, "cc_toolchains")
 
 register_toolchains("@cc_toolchains//:all")

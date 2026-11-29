@@ -1,14 +1,23 @@
 module(name = "example_arduino_lora")
 
-bazel_dep(name = "bazel_cc_hermetic", version = "0.0.0")
+bazel_dep(name = "bazel_arduino_framework", version = "0.0.0")
 local_path_override(
-    module_name = "bazel_cc_hermetic",
+    module_name = "bazel_arduino_framework",
     path = "../..",
+)
+
+# bazel_cc_hermetic is not on the BCR: pinned at the commit this module was split from.
+bazel_dep(name = "bazel_cc_hermetic", version = "0.0.0")
+git_override(
+    module_name = "bazel_cc_hermetic",
+    commit = "5960394992d814b7fe33c316507b6e88360bc6b3",
+    remote = "https://github.com/mantasindrasius/bazel-cc-hermetic.git",
 )
 
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "rules_cc", version = "0.2.28")
 bazel_dep(name = "rules_shell", version = "0.10.0")
+
 # Declared so .bazelrc can address rules_go's `pure` flag (see .bazelrc): the workspace's
 # Go tools build CGO-free, so the darwin exec toolchain (zig) never external-links them.
 bazel_dep(name = "rules_go", version = "0.65.0")
@@ -23,7 +32,6 @@ cc.archive(
     strip_prefix = "xtensa-esp32-elf",
     urls = ["https://github.com/espressif/crosstool-NG/releases/download/esp-2021r2-patch5/xtensa-esp32-elf-gcc8_4_0-esp-2021r2-patch5-linux-amd64.tar.gz"],
 )
-
 cc.archive(
     name = "xtensa_esp32_gcc",
     host = "macos-aarch64",
@@ -31,7 +39,6 @@ cc.archive(
     strip_prefix = "xtensa-esp32-elf",
     urls = ["https://github.com/espressif/crosstool-NG/releases/download/esp-2021r2-patch5/xtensa-esp32-elf-gcc8_4_0-esp-2021r2-patch5-macos-arm64.tar.gz"],
 )
-
 cc.archive(
     name = "xtensa_esp32_gcc",
     host = "macos-x86_64",
@@ -39,7 +46,6 @@ cc.archive(
     strip_prefix = "xtensa-esp32-elf",
     urls = ["https://github.com/espressif/crosstool-NG/releases/download/esp-2021r2-patch5/xtensa-esp32-elf-gcc8_4_0-esp-2021r2-patch5-macos.tar.gz"],
 )
-
 cc.compiler(
     name = "xtensa_esp32_gcc",
     archive = "xtensa_esp32_gcc",
@@ -52,8 +58,6 @@ cc.compiler(
 cc.target(
     name = "esp32",
     compiler = "xtensa_esp32_gcc",
-    freestanding = True,
-    static_cxx_runtime = False,
     copts = [
         "-mlongcalls",
         "-Wno-frame-address",
@@ -78,6 +82,8 @@ cc.target(
         "-fexceptions",
         "-fno-rtti",
     ],
+    freestanding = True,
+    static_cxx_runtime = False,
     target_compatible_with = [
         "@platforms//cpu:xtensa",
         "@platforms//os:none",
@@ -85,6 +91,7 @@ cc.target(
     tool_prefix = "xtensa-esp32-elf-",
     triple = "xtensa-esp32-elf",
 )
+
 # zig for the host side: the same RadioLib archive, built as a plain cc_library and tested here.
 cc.archive(
     name = "zig",
@@ -93,7 +100,6 @@ cc.archive(
     strip_prefix = "zig-x86_64-linux-0.17.1",
     urls = ["https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz"],
 )
-
 cc.archive(
     name = "zig",
     host = "macos-aarch64",
@@ -101,7 +107,6 @@ cc.archive(
     strip_prefix = "zig-aarch64-macos-0.17.1",
     urls = ["https://ziglang.org/download/0.17.1/zig-aarch64-macos-0.17.1.tar.xz"],
 )
-
 cc.archive(
     name = "zig",
     host = "macos-x86_64",
@@ -109,13 +114,11 @@ cc.archive(
     strip_prefix = "zig-x86_64-macos-0.17.1",
     urls = ["https://ziglang.org/download/0.17.1/zig-x86_64-macos-0.17.1.tar.xz"],
 )
-
 cc.compiler(
     name = "zig",
     archive = "zig",
     family = "zig",
 )
-
 cc.target(
     name = "linux_x86_64",
     compiler = "zig",
@@ -125,7 +128,6 @@ cc.target(
     ],
     triple = "x86_64-linux-gnu.2.28",
 )
-
 cc.target(
     name = "macos_aarch64",
     compiler = "zig",
@@ -135,7 +137,6 @@ cc.target(
     ],
     triple = "aarch64-macos",
 )
-
 cc.target(
     name = "macos_x86_64",
     compiler = "zig",
@@ -145,7 +146,6 @@ cc.target(
     ],
     triple = "x86_64-macos",
 )
-
 use_repo(cc, "cc_toolchains")
 
 register_toolchains("@cc_toolchains//:all")
