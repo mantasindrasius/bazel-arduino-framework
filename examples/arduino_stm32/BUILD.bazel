@@ -223,7 +223,7 @@ alias(
 # reset clock (see sketch_qemu_sketch above).
 sh_test(
     name = "sketch_qemu_uart_test",
-    srcs = ["tests/uart_run.sh"],
+    srcs = [CHECKS + ":uart_run.sh"],
     args = [
         "qemu",
         "$(rootpath :qemu)",
@@ -247,7 +247,7 @@ sh_test(
 # Renode stm32f412 (STM32F4 RCC model), usart2. Linux hosts only.
 sh_test(
     name = "sketch_renode_uart_test",
-    srcs = ["tests/uart_run.sh"],
+    srcs = [CHECKS + ":uart_run.sh"],
     args = [
         "renode",
         "$(rootpath :renode)",

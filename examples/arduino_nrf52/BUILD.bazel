@@ -157,7 +157,7 @@ alias(
 # app: the core calls sd_* functions. Linux hosts only.
 sh_test(
     name = "sketch_renode_uart_test",
-    srcs = ["tests/uart_run.sh"],
+    srcs = [CHECKS + ":uart_run.sh"],
     args = [
         "renode",
         "$(rootpath :renode)",
