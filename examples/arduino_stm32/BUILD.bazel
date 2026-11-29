@@ -1,0 +1,266 @@
+load("@bazel_cc_hermetic//cc:defs.bzl", "cc_target_binary")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+CHECKS = "@bazel_cc_hermetic//tests/checks"
+
+LINE = "arduino_stm32: hello from Nucleo-F411RE"
+
+exports_files(["core.BUILD"])
+
+# The sketch on the generated STM32duino core: the imageless wiring arduino_project
+# expands to for its _elf target (cc_binary + cc_target_binary). This board has no ESP
+# flash image — the macro's arduino_firmware assembles esptool images for esp32/esp8266
+# only, and upload is out of this PR's scope — so the sketch keeps the two targets the
+# tests exercise and skips the image, upload and OTA targets the macro would also
+# create.
+cc_binary(
+    name = "sketch_sketch",
+    srcs = ["src/main.cpp"],
+    # SrcWrapper is the bundled library the core's own build pulls in (the platform's
+    # prebuild hook writes a requiredLibraries.cpp that force-includes it): the HAL and
+    # LL sources, the syscalls and the startup glue the core's symbols need at link
+    # time.
+    deps = [
+        "@stm32duino//:core",
+        "@stm32duino//:SrcWrapper",
+    ],
+    # The core's linkopts pass the linker scripts with $(execpath); a dep's linkopts
+    # cannot add link inputs, so the binary declares them.
+    additional_linker_inputs = ["@stm32duino//:ld_scripts"],
+    target_compatible_with = [
+        "@platforms//cpu:armv7e-mf",
+        "@platforms//os:none",
+    ],
+    tags = ["manual"],
+)
+
+# The QEMU test's binary: the sketch with the QEMU-only clock override — QEMU's
+# netduinoplus2 machine has no RCC model, so SystemClock_Config's wait on HSERDY would
+# hang; the override keeps the firmware on the reset clock. The shipped sketch and the
+# Renode test (whose stm32f412 machine models the RCC) build without it.
+cc_binary(
+    name = "sketch_qemu_sketch",
+    srcs = [
+        "src/main.cpp",
+        "src/qemu_clock_override.cpp",
+    ],
+    deps = [
+        "@stm32duino//:core",
+        "@stm32duino//:SrcWrapper",
+    ],
+    additional_linker_inputs = ["@stm32duino//:ld_scripts"],
+    target_compatible_with = [
+        "@platforms//cpu:armv7e-mf",
+        "@platforms//os:none",
+    ],
+    tags = ["manual"],
+)
+
+cc_target_binary(
+    name = "sketch_elf",
+    binary = ":sketch_sketch",
+    target = "stm32f411",
+)
+
+cc_target_binary(
+    name = "sketch_qemu_elf",
+    binary = ":sketch_qemu_sketch",
+    target = "stm32f411",
+)
+
+sh_test(
+    name = "sketch_elf_machine_test",
+    srcs = [CHECKS + ":elf_machine.sh"],
+    args = [
+        "$(rootpath :sketch_elf)",
+        "40",
+    ],
+    data = [":sketch_elf"],
+)
+
+sh_test(
+    name = "sketch_vectors_test",
+    srcs = ["tests/elf_cortexm_vectors.sh"],
+    args = [
+        "$(rootpath :sketch_elf)",
+        "0x08000000",
+        "0x20000000",
+        "0x20020000",
+    ],
+    data = [":sketch_elf"],
+)
+
+sh_test(
+    name = "sketch_elf_test",
+    srcs = ["tests/elf_symbols.sh"],
+    args = [
+        "$(rootpath :sketch_elf)",
+        # setup and loop: the ArduinoCore-API's Common.h (which Arduino.h includes)
+        # declares them inside extern "C", so every STM32duino sketch defines them
+        # with C linkage — the ESP cores declare them in C++ and mangle them.
+        "setup",
+        "loop",
+        "main",
+        "Reset_Handler",
+    ],
+    data = [":sketch_elf"],
+)
+
+# The checked-in core.BUILD is what board_gen writes for the recorded arguments.
+sh_test(
+    name = "generated_core_up_to_date_test",
+    srcs = ["tests/core_up_to_date.sh"],
+    args = [
+        "$(rootpath @bazel_cc_hermetic//arduino:board_gen)",
+        "$(rootpath :core.BUILD)",
+        "$(rootpath @stm32duino//:platform.txt)",
+        "--board",
+        "Nucleo_64",
+        "--arch",
+        "STM32",
+        "--tool",
+        "CMSIS-6.3.0=@cmsis_6//:cmsis",
+        "--tool",
+        "CMSIS_DSP-1.17.0=@cmsis_dsp//:cmsis",
+        "--tool",
+        "cores/arduino/api=@arduino_api//:api",
+        "--menu",
+        "pnum=NUCLEO_F411RE",
+    ],
+    data = [
+        ":core.BUILD",
+        # The whole extracted core: the generator reads its tree (the bundled
+        # libraries' src/ directories, the linker scripts) when it re-runs.
+        "@stm32duino//:core_dir",
+        "@bazel_cc_hermetic//arduino:board_gen",
+        "@stm32duino//:boards.txt",
+        "@stm32duino//:platform.txt",
+    ],
+)
+
+# The emulators are test tools: the test is built for the host, so these selects read the host.
+config_setting(
+    name = "host_linux_x86_64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+config_setting(
+    name = "host_linux_aarch64",
+    constraint_values = [
+        "@platforms//os:linux",
+        "@platforms//cpu:aarch64",
+    ],
+)
+
+config_setting(
+    name = "host_macos_aarch64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:aarch64",
+    ],
+)
+
+config_setting(
+    name = "host_macos_x86_64",
+    constraint_values = [
+        "@platforms//os:macos",
+        "@platforms//cpu:x86_64",
+    ],
+)
+
+alias(
+    name = "qemu",
+    actual = select({
+        ":host_linux_x86_64": "@qemu_arm_linux_x86_64//:bin/qemu-system-arm",
+        ":host_macos_aarch64": "@qemu_arm_macos_aarch64//:bin/qemu-system-arm",
+        ":host_macos_x86_64": "@qemu_arm_macos_x86_64//:bin/qemu-system-arm",
+    }),
+)
+
+alias(
+    name = "qemu_files",
+    actual = select({
+        ":host_linux_x86_64": "@qemu_arm_linux_x86_64//:files",
+        ":host_macos_aarch64": "@qemu_arm_macos_aarch64//:files",
+        ":host_macos_x86_64": "@qemu_arm_macos_x86_64//:files",
+    }),
+)
+
+# Renode publishes portable builds for Linux only. On a macOS host these aliases
+# resolve to an empty stub so the example still analyzes; the Renode test itself
+# is marked incompatible there and never builds.
+filegroup(
+    name = "renode_stub",
+    srcs = [],
+)
+
+alias(
+    name = "renode",
+    actual = select({
+        ":host_linux_x86_64": "@renode_linux_x86_64//:renode",
+        ":host_linux_aarch64": "@renode_linux_aarch64//:renode",
+        "//conditions:default": ":renode_stub",
+    }),
+)
+
+alias(
+    name = "renode_files",
+    actual = select({
+        ":host_linux_x86_64": "@renode_linux_x86_64//:files",
+        ":host_linux_aarch64": "@renode_linux_aarch64//:files",
+        "//conditions:default": ":renode_stub",
+    }),
+)
+
+# QEMU netduinoplus2 (STM32F405): Serial on the Nucleo-F411RE is USART2 = QEMU serial index 1.
+# Runs the sketch_qemu_elf: the QEMU-only clock override keeps the no-RCC machine on the
+# reset clock (see sketch_qemu_sketch above).
+sh_test(
+    name = "sketch_qemu_uart_test",
+    srcs = ["tests/uart_run.sh"],
+    args = [
+        "qemu",
+        "$(rootpath :qemu)",
+        "$(rootpath :sketch_qemu_elf)",
+        "netduinoplus2:1",
+        "'%s'" % LINE,
+    ],
+    data = [
+        ":qemu",
+        ":qemu_files",
+        ":sketch_qemu_elf",
+    ],
+    target_compatible_with = select({
+        ":host_linux_x86_64": [],
+        ":host_macos_aarch64": [],
+        ":host_macos_x86_64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+# Renode stm32f412 (STM32F4 RCC model), usart2. Linux hosts only.
+sh_test(
+    name = "sketch_renode_uart_test",
+    srcs = ["tests/uart_run.sh"],
+    args = [
+        "renode",
+        "$(rootpath :renode)",
+        "$(rootpath :sketch_elf)",
+        "platforms/cpus/stm32f412.repl:sysbus.usart2",
+        "'%s'" % LINE,
+    ],
+    data = [
+        ":renode",
+        ":renode_files",
+        ":sketch_elf",
+    ],
+    target_compatible_with = select({
+        ":host_linux_x86_64": [],
+        ":host_linux_aarch64": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)

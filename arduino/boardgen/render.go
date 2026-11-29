@@ -7,6 +7,48 @@ import (
 	"strings"
 )
 
+// standardDefines are the defines arduino-cli adds around every recipe: the F_CPU of
+// the board (boards that define none — STM32duino computes its clock in code — get
+// none), the IDE version (ARDUINO), the board, the architecture, the board name and
+// the variant.
+func (c *core) standardDefines(boardName, variant, arch string) []string {
+	defines := []string{}
+	if c.props.ContainsKey("build.f_cpu") {
+		defines = append(defines, "F_CPU="+c.prop("build.f_cpu"))
+	}
+	return append(defines,
+		"ARDUINO="+arduinoIDEVersion,
+		"ARDUINO_"+boardName,
+		"ARDUINO_ARCH_"+arch,
+		`ARDUINO_BOARD=\"`+boardName+`\"`,
+		`ARDUINO_VARIANT=\"`+variant+`\"`,
+	)
+}
+
+// dedup removes duplicate values, keeping the first occurrence's position.
+func dedup(values []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, value := range values {
+		if !seen[value] {
+			seen[value] = true
+			out = append(out, value)
+		}
+	}
+	return out
+}
+
+// link walks the link command of the core's build: an ESP-style core (with
+// compiler.c.elf.libs) from its libs line and elf flags, a recipe-driven core
+// (STM32duino) from its combine recipe.
+func (c *core) link() (linkopts, ldScripts []string, libs []sdkLib, libTokens []libToken, post []string, scriptTargets []ldScriptTarget, err error) {
+	if c.props.ContainsKey("compiler.c.elf.libs") {
+		linkopts, ldScripts, libs, libTokens, err = c.linkFlags()
+		return linkopts, ldScripts, libs, libTokens, nil, nil, err
+	}
+	return c.recipeLinkFlags()
+}
+
 // renderBuildFile renders the content of the core repository's BUILD file: the sources,
 // headers, defines and include directories of the chosen board's build, the prebuilt SDK
 // libraries as cc_imports, the linker scripts and one cc_library per bundled library.
@@ -22,46 +64,109 @@ func (c *core) renderBuildFile(steps []prelinkStep) (string, error) {
 	if mcu == "" || boardName == "" || variant == "" || coreName == "" {
 		return "", fmt.Errorf("board %q is missing build.mcu, build.board, build.variant or build.core", c.boardID)
 	}
-	arch := strings.ToUpper(mcu)
-
-	cpDefines, cpIncludes, err := c.preprocessorFlags(c.prop("compiler.cpreprocessor.flags"))
-	if err != nil {
-		return "", err
+	arch := c.prop("build.arch")
+	memoryType := c.prop("build.memory_type")
+	sdkProp := c.prop("compiler.sdk.path")
+	var sdkPath string
+	if sdkProp != "" {
+		sdkPath = c.rel(sdkProp)
 	}
-	defines := append([]string{}, cpDefines...)
-	defines = append(defines,
-		"F_CPU="+c.prop("build.f_cpu"),
-		"ARDUINO="+arduinoIDEVersion,
-		"ARDUINO_"+boardName,
-		"ARDUINO_ARCH_"+arch,
-		`ARDUINO_BOARD=\"`+boardName+`\"`,
-		`ARDUINO_VARIANT=\"`+variant+`\"`,
-	)
-	for _, token := range splitFlags(c.prop("build.extra_flags")) {
+
+	// The defines and the include directories. An ESP-style core carries them in
+	// compiler.cpreprocessor.flags; a recipe-driven core (STM32duino) carries them in
+	// its compile recipe's flags section ({build.info.flags},
+	// {compiler.stm.extra_include}, {compiler.arm.cmsis.c.flags}) — both get the
+	// standard Arduino defines arduino-cli adds around the recipes.
+	recipeDriven := !c.props.ContainsKey("compiler.cpreprocessor.flags")
+	variantIncludes := []string{"cores/" + coreName, "variants/" + variant}
+	var defines, includes, toolLabels []string
+	// The headers of the trees the recipe-driven include directories point into — the
+	// bundled libraries (SrcWrapper, USBDevice, VirtIO) and the system tree (HAL
+	// drivers, CMSIS device files, USB middleware) — declared so Bazel's compiles see
+	// them: a compile reads declared headers only. An ESP-style core needs none of
+	// this: its include directories live under cores/, variants/ and the SDK tree its
+	// hdrs glob already covers.
+	var treeHdrs []string
+	// The system tree's .c files: the SrcWrapper shims include them textually
+	// (system_stm32yyxx.c includes system_stm32f4xx.c, the HAL shims include the HAL
+	// driver sources). They are hdrs, not srcs — declared inputs of the shims' compiles
+	// without being compiled twice — and a glob of their own, since the main hdrs glob
+	// excludes *.c.
+	var cTreeHdrs []string
+	if !recipeDriven {
+		cpDefines, cpIncludes, _, err := c.preprocessorFlags(c.prop("compiler.cpreprocessor.flags"))
+		if err != nil {
+			return "", err
+		}
+		defines = append(defines, cpDefines...)
+		defines = append(defines, c.standardDefines(boardName, variant, arch)...)
+		includes = append(includes, variantIncludes...)
+		includes = append(includes, cpIncludes...)
+	} else {
+		recipeDefines, recipeIncludes, recipeTools, err := c.compileRecipeFlags()
+		if err != nil {
+			return "", err
+		}
+		defines = append(defines, c.standardDefines(boardName, variant, arch)...)
+		defines = dedup(append(defines, recipeDefines...))
+		includes = dedup(append(includes, append(variantIncludes, recipeIncludes...)...))
+		toolLabels = recipeTools
+		// The headers of the trees the include directories above point into — the
+		// bundled libraries (SrcWrapper, USBDevice, VirtIO) and the system tree (HAL
+		// drivers, CMSIS device files, USB middleware) — declared so Bazel's compiles
+		// see them: a compile reads declared headers only. An ESP-style core needs no
+		// of this: its include directories live under cores/, variants/ and the SDK
+		// tree its hdrs glob already covers.
+		if c.coreDir.Join("libraries").Exist() {
+			treeHdrs = append(treeHdrs, "libraries/**/*.h")
+		}
+		if c.coreDir.Join("system").Exist() {
+			// The system tree's .c files too: the SrcWrapper shims include them
+			// textually (system_stm32yyxx.c includes system_stm32f4xx.c, the HAL
+			// shims include the HAL driver sources) — as hdrs, so they are declared
+			// inputs of the shims' compiles without being compiled twice.
+			treeHdrs = append(treeHdrs, "system/**/*.h")
+			// The .c/.s/.S files too: the startup .S includes the CMSIS startup .s
+			// (startup_stm32yyxx.S includes startup_stm32f411xe.s) and the SrcWrapper
+			// shims include the driver sources textually — as hdrs, declared inputs of
+			// the compiles without being compiled twice.
+			cTreeHdrs = append(cTreeHdrs, "system/**/*.c", "system/**/*.s", "system/**/*.S")
+		}
+	}
+	for _, token := range splitFlags(c.prop("build.extra_flags"), recipeDriven) {
 		if define, ok := strings.CutPrefix(token, "-D"); ok && define != "" {
+			if recipeDriven {
+				// The recipe-driven macro values keep their quotes and are re-escaped
+				// for Bazel; the ESP family's defines go through as its goldens pin
+				// them.
+				define = escapeDefineQuotes(define)
+			}
 			defines = append(defines, define)
 		}
 	}
 
 	// The compile recipe's own defines, not already listed: the ESP8266 core
 	// compiles with -D{build.sdk}=1 and the lwip menu's flags, which name
-	// neither the preprocessor flags nor the board's own properties.
-	recipeDefines, err := c.recipeDefines("recipe.c.o.pattern")
-	if err != nil {
-		return "", err
-	}
-	seen := map[string]bool{}
-	for _, define := range defines {
-		seen[define] = true
-	}
-	for _, define := range recipeDefines {
-		if !seen[define] {
+	// neither the preprocessor flags nor the board's own properties. A
+	// recipe-driven core's compile recipe defines are compileRecipeFlags's
+	// already — and its macro values keep their quotes (the recipe-driven
+	// tokenizing), which this ESP-family tokenizer would drop.
+	if !recipeDriven {
+		recipeDefines, err := c.recipeDefines("recipe.c.o.pattern")
+		if err != nil {
+			return "", err
+		}
+		seen := map[string]bool{}
+		for _, define := range defines {
 			seen[define] = true
-			defines = append(defines, define)
+		}
+		for _, define := range recipeDefines {
+			if !seen[define] {
+				seen[define] = true
+				defines = append(defines, define)
+			}
 		}
 	}
-
-	includes := append([]string{"cores/" + coreName, "variants/" + variant}, cpIncludes...)
 
 	// An include directory the core does not ship (the Arduino builder's
 	// {build.path}/core, the generated core sources) is no directory Bazel
@@ -74,7 +179,7 @@ func (c *core) renderBuildFile(steps []prelinkStep) (string, error) {
 	}
 	includes = usableIncludes
 
-	linkopts, ldScripts, libs, libTokens, err := c.linkFlags()
+	linkopts, ldScripts, libs, libTokens, postLinkopts, scriptTargets, err := c.link()
 	if err != nil {
 		return "", err
 	}
@@ -118,6 +223,17 @@ func (c *core) renderBuildFile(steps []prelinkStep) (string, error) {
 	b.WriteString("#\n")
 	b.WriteString("#   bazel run @bazel_cc_hermetic//arduino:board_gen -- --core <core dir> --out <this file> \\\n")
 	fmt.Fprintf(b, "#   --board %s\n", c.boardID)
+	if arch := c.props.Get("build.arch"); arch != "" && arch != strings.ToUpper(c.prop("build.mcu")) {
+		fmt.Fprintf(b, "#   --arch %s\n", arch)
+	}
+	tools := make([]string, 0, len(c.tools))
+	for tool := range c.tools {
+		tools = append(tools, tool)
+	}
+	sort.Strings(tools)
+	for _, tool := range tools {
+		fmt.Fprintf(b, "#   --tool %s=%s\n", tool, c.tools[tool])
+	}
 	for _, menu := range c.menus {
 		fmt.Fprintf(b, "#   --menu %s=%s\n", menu.Menu, menu.Option)
 	}
@@ -154,6 +270,21 @@ func (c *core) renderBuildFile(steps []prelinkStep) (string, error) {
 	}
 	b.WriteString("    ],\n)\n\n")
 
+	// The linker scripts as their own targets, when the linkopts reference them by
+	// label (a recipe-driven core does — a script path with parentheses, e.g. one of
+	// STM32duino's variant directories, would end a $(execpath <path>) expression
+	// early). Sorted by path, matching the :ld_scripts filegroup.
+	scriptData := sortedScripts
+	if len(scriptTargets) > 0 {
+		sortedTargets := append([]ldScriptTarget{}, scriptTargets...)
+		sort.Slice(sortedTargets, func(i, j int) bool { return sortedTargets[i].rel < sortedTargets[j].rel })
+		scriptData = make([]string, 0, len(sortedTargets))
+		for _, target := range sortedTargets {
+			fmt.Fprintf(b, "filegroup(\n    name = \"%s\",\n    srcs = [\"%s\"],\n)\n\n", target.name, strLit(target.rel))
+			scriptData = append(scriptData, ":"+target.name)
+		}
+	}
+
 	// The prebuilt SDK libraries as one filegroup: the link group of the combine recipe
 	// (recipe.c.combine.pattern wraps {compiler.c.elf.libs} in -Wl,--start-group /
 	// -Wl,--end-group — the ESP-IDF libraries are circular and no single-pass archive
@@ -185,6 +316,15 @@ func (c *core) renderBuildFile(steps []prelinkStep) (string, error) {
 		}
 	}
 
+	// The SDK headers: the compiler's SDK tree, and the per-memory-type SDK tree of a
+	// 2.x/3.x core. A core without a compiler.sdk.path (STM32duino) ships no SDK tree.
+	var sdkHdrs []string
+	if sdkPath != "" {
+		sdkHdrs = append(sdkHdrs, sdkPath+"/include/**/*.h")
+		if memoryType != "" {
+			sdkHdrs = append(sdkHdrs, sdkPath+"/"+memoryType+"/include/**/*.h")
+		}
+	}
 	// The core's headers: every .h the core ships, wherever it sits — the
 	// ESP8266 core includes headers that leave the core and variant trees
 	// (bootloaders/eboot/spi_vendors.h) and keeps the lwip and libc headers
@@ -192,7 +332,54 @@ func (c *core) renderBuildFile(steps []prelinkStep) (string, error) {
 	// (umm_malloc.cpp includes umm_integrity.c and friends). An included
 	// file must be declared, or it never reaches the compile action: the
 	// compile of one source does not receive the target's other sources.
-	fmt.Fprintf(b, `cc_library(
+	//
+	// An ESP-style core takes the broad glob: every header of the core tree
+	// plus its own .c sources as hdrs. A recipe-driven core (STM32duino)
+	// declares the headers per tree instead — the core, the SDK, the bundled
+	// libraries and the system tree — with the sources excluded and the
+	// system tree's .c/.s/.S files, which the SrcWrapper shims include
+	// textually, as hdrs of a glob of their own.
+	if recipeDriven {
+		fmt.Fprintf(b, `cc_library(
+    name = "core",
+    srcs = glob([
+        "cores/%[1]s/**/*.S",
+        "cores/%[1]s/**/*.c",
+        "cores/%[1]s/**/*.cpp",
+        "variants/%[2]s/**/*.c",
+        "variants/%[2]s/**/*.cpp",
+    ], allow_empty = True),
+    hdrs = glob(
+        [
+            "cores/%[1]s/**/*.h",
+`, coreName, variant)
+		for _, glob := range sdkHdrs {
+			fmt.Fprintf(b, "            \"%s\",\n", glob)
+		}
+		for _, glob := range treeHdrs {
+			fmt.Fprintf(b, "            \"%s\",\n", glob)
+		}
+		fmt.Fprintf(b, `            "variants/%[1]s/**",
+        ],
+        exclude = [
+            "**/*.S",
+            "**/*.c",
+            "**/*.cpp",
+        ],
+        allow_empty = True,
+    )`, variant)
+		if len(cTreeHdrs) == 0 {
+			fmt.Fprintf(b, ",\n")
+		}
+		for _, glob := range cTreeHdrs {
+			fmt.Fprintf(b, " + glob([\n        \"%s\",\n    ], allow_empty = True)", glob)
+		}
+		if len(cTreeHdrs) > 0 {
+			fmt.Fprintf(b, ",\n")
+		}
+		fmt.Fprintf(b, "    data = [\n")
+	} else {
+		fmt.Fprintf(b, `cc_library(
     name = "core",
     srcs = glob([
         "cores/%[1]s/**/*.S",
@@ -210,13 +397,15 @@ func (c *core) renderBuildFile(steps []prelinkStep) (string, error) {
     ),
     data = [
 `, coreName, variant)
+	}
 	// The declared prerequisites the linkopts' $(locations) and $(execpath)
 	// expressions need: the SDK archives through the filegroup, the linker
-	// scripts as the raw file paths the -T options name.
+	// scripts — as the raw file paths the -T options name, or as the per-script
+	// targets the label form references.
 	if len(sdkArchivePaths) > 0 {
 		b.WriteString("        \":sdk_libs\",\n")
 	}
-	for _, script := range sortedScripts {
+	for _, script := range scriptData {
 		fmt.Fprintf(b, "        \"%s\",\n", strLit(script))
 	}
 	b.WriteString("    ],\n    defines = [\n")
@@ -247,9 +436,19 @@ func (c *core) renderBuildFile(steps []prelinkStep) (string, error) {
 		fmt.Fprintf(b, "        \"%s\",\n", strLit(token.raw))
 	}
 	b.WriteString("        \"-Wl,--end-group\",\n")
+	// The linkopts after the recipe's link group — what a recipe-driven core closes
+	// the group before (-lm, -lgcc, -lstdc++ in STM32duino's recipe).
+	for _, linkopt := range postLinkopts {
+		fmt.Fprintf(b, "        \"%s\",\n", strLit(linkopt))
+	}
 	b.WriteString("    ],\n    alwayslink = True,\n    deps = [\n")
 	for _, lib := range libs {
 		fmt.Fprintf(b, "        \":sdk_%s\",\n", lib.name)
+	}
+	// The mapped tool packages: their cc_libraries carry the include directories the
+	// core's compilation needs from outside its repository.
+	for _, label := range toolLabels {
+		fmt.Fprintf(b, "        \"%s\",\n", strLit(label))
 	}
 	b.WriteString("    ],\n)\n")
 
@@ -258,8 +457,18 @@ func (c *core) renderBuildFile(steps []prelinkStep) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A recipe-driven core's bundled libraries are alwayslink: Bazel orders a
+	// dependent's archive before its dependencies' (SrcWrapper before :core), so a
+	// plain SrcWrapper archive is scanned before the alwayslink :core pulls in the core
+	// sources that call into it — and nothing after :core would pull its members. With
+	// alwayslink the wrapper's members join the link at their own position and
+	// --gc-sections drops the unused ones.
 	for _, library := range libraries {
-		fmt.Fprintf(b, "\ncc_library(\n    name = \"%s\",\n    srcs = glob([\n        \"libraries/%s/src/**/*.c\",\n        \"libraries/%s/src/**/*.cpp\",\n    ], allow_empty = True),\n    hdrs = glob([\n        \"libraries/%s/src/**/*.h\",\n    ], allow_empty = True),\n    includes = [\n        \"libraries/%s/src\",\n    ],\n    deps = [\":core\"],\n)\n", library, library, library, library, library)
+		alwayslink := ""
+		if recipeDriven {
+			alwayslink = "    alwayslink = True,\n"
+		}
+		fmt.Fprintf(b, "\ncc_library(\n    name = \"%s\",\n    srcs = glob([\n        \"libraries/%s/src/**/*.c\",\n        \"libraries/%s/src/**/*.cpp\",\n    ], allow_empty = True),\n    hdrs = glob([\n        \"libraries/%s/src/**/*.h\",\n    ], allow_empty = True),\n    includes = [\n        \"libraries/%s/src\",\n    ],\n%s    deps = [\":core\"],\n)\n", library, library, library, library, library, alwayslink)
 	}
 
 	// The core's own build description, exported for the tools and tests that read it

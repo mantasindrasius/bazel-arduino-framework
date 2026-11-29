@@ -1,0 +1,63 @@
+Nucleo_64.name=Nucleo-64
+Nucleo_64.build.core=arduino
+Nucleo_64.build.board=Nucleo_64
+Nucleo_64.build.family=NUCLEO_64
+Nucleo_64.build.st_extra_flags=-D{build.product_line} {build.enable_usb} {build.xSerial}
+Nucleo_64.build.flash_offset=0x0
+Nucleo_64.upload.maximum_size=0
+Nucleo_64.upload.maximum_data_size=0
+Nucleo_64.vid.0=0x0483
+Nucleo_64.pid.0=0x5740
+Nucleo_64.vid.1=0x0483
+Nucleo_64.pid.1=0x3744
+Nucleo_64.vid.2=0x0483
+Nucleo_64.pid.2=0x3748
+Nucleo_64.vid.3=0x0483
+Nucleo_64.pid.3=0x374b
+Nucleo_64.vid.4=0x0483
+Nucleo_64.pid.4=0x374e
+Nucleo_64.vid.5=0x0483
+Nucleo_64.pid.5=0x374f
+Nucleo_64.vid.6=0x0483
+Nucleo_64.pid.6=0x3752
+Nucleo_64.vid.7=0x0483
+Nucleo_64.pid.7=0x3753
+Nucleo_64.menu.pnum.NUCLEO_C031C6=Nucleo C031C6
+Nucleo_64.menu.pnum.NUCLEO_C031C6.node="NOD_C031C6"
+Nucleo_64.menu.pnum.NUCLEO_C031C6.upload.maximum_size=32768
+Nucleo_64.menu.pnum.NUCLEO_C031C6.upload.maximum_data_size=12288
+Nucleo_64.menu.pnum.NUCLEO_C031C6.build.mcu=cortex-m0plus
+Nucleo_64.menu.pnum.NUCLEO_C031C6.build.board=NUCLEO_C031C6
+Nucleo_64.menu.pnum.NUCLEO_C031C6.build.series=STM32C0xx
+Nucleo_64.menu.pnum.NUCLEO_C031C6.build.product_line=STM32C031xx
+Nucleo_64.menu.pnum.NUCLEO_C031C6.build.variant=STM32C0xx/C031C(4-6)(T-U)
+Nucleo_64.menu.pnum.NUCLEO_C031C6.build.st_extra_flags=-D{build.product_line} {build.xSerial} -D__CORTEX_SC=0
+Nucleo_64.menu.pnum.NUCLEO_C031C6.openocd.target=stm32c0x
+Nucleo_64.menu.pnum.NUCLEO_C031C6.debug.svd_file={runtime.tools.STM32_SVD.path}/svd/STM32C0xx/STM32C031.svd
+Nucleo_64.menu.pnum.NUCLEO_F401RE=Nucleo F401RE
+Nucleo_64.menu.pnum.NUCLEO_F401RE.node="NODE_F401RE,NUCLEO"
+Nucleo_64.menu.pnum.NUCLEO_F401RE.upload.maximum_size=524288
+Nucleo_64.menu.pnum.NUCLEO_F401RE.upload.maximum_data_size=98304
+Nucleo_64.menu.pnum.NUCLEO_F401RE.build.mcu=cortex-m4
+Nucleo_64.menu.pnum.NUCLEO_F401RE.build.fpu=-mfpu=fpv4-sp-d16
+Nucleo_64.menu.pnum.NUCLEO_F401RE.build.float-abi=-mfloat-abi=hard
+Nucleo_64.menu.pnum.NUCLEO_F401RE.build.board=NUCLEO_F401RE
+Nucleo_64.menu.pnum.NUCLEO_F401RE.build.series=STM32F4xx
+Nucleo_64.menu.pnum.NUCLEO_F401RE.build.product_line=STM32F401xE
+Nucleo_64.menu.pnum.NUCLEO_F401RE.build.variant=STM32F4xx/F401R(B-C-D-E)T
+Nucleo_64.menu.pnum.NUCLEO_F401RE.openocd.target=stm32f4x
+Nucleo_64.menu.pnum.NUCLEO_F401RE.debug.svd_file={runtime.tools.STM32_SVD.path}/svd/STM32F4xx/STM32F401.svd
+Nucleo_64.menu.pnum.NUCLEO_F411RE=Nucleo F411RE
+Nucleo_64.menu.pnum.NUCLEO_F411RE.node="NODE_F411RE,NUCLEO"
+Nucleo_64.menu.pnum.NUCLEO_F411RE.upload.maximum_size=524288
+Nucleo_64.menu.pnum.NUCLEO_F411RE.upload.maximum_data_size=131072
+Nucleo_64.menu.pnum.NUCLEO_F411RE.build.mcu=cortex-m4
+Nucleo_64.menu.pnum.NUCLEO_F411RE.build.fpu=-mfpu=fpv4-sp-d16
+Nucleo_64.menu.pnum.NUCLEO_F411RE.build.float-abi=-mfloat-abi=hard
+Nucleo_64.menu.pnum.NUCLEO_F411RE.build.board=NUCLEO_F411RE
+Nucleo_64.menu.pnum.NUCLEO_F411RE.build.series=STM32F4xx
+Nucleo_64.menu.pnum.NUCLEO_F411RE.build.product_line=STM32F411xE
+Nucleo_64.menu.pnum.NUCLEO_F411RE.build.variant=STM32F4xx/F411R(C-E)T
+Nucleo_64.menu.pnum.NUCLEO_F411RE.openocd.target=stm32f4x
+Nucleo_64.menu.pnum.NUCLEO_F411RE.debug.svd_file={runtime.tools.STM32_SVD.path}/svd/STM32F4xx/STM32F411.svd
+Nucleo_64.build.variant_h=variant_{build.board}.h

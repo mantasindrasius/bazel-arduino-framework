@@ -1,7 +1,8 @@
 // Command board_gen writes the BUILD file of an Arduino core for one board.
 //
 //	bazel run @bazel_cc_hermetic//arduino:board_gen -- --core <dir> --board <id> \
-//	    [--menu <menu>=<option> ...] [--list-boards] --out <file>
+//	    [--menu <menu>=<option> ...] [--arch <arch>] [--tool <name>=<label> ...] \
+//	    [--list-boards] --out <file>
 package main
 
 import (
@@ -32,12 +33,15 @@ func run() error {
 	}
 
 	menus := menuFlags{}
+	tools := toolFlags{}
 	core := flag.String("core", "", "the extracted core package's directory (holds boards.txt and platform.txt)")
 	board := flag.String("board", "", "the boards.txt board id to generate for")
 	ccTarget := flag.String("cc-target", "", "the cc.target whose toolchain runs the core's prelink hooks (required when the core preprocesses linker scripts)")
+	arch := flag.String("arch", "", "the platform's architecture (the ARDUINO_ARCH_<arch> define); default: the upper-cased build.mcu")
 	listBoards := flag.Bool("list-boards", false, "list the boards of --core instead of generating")
 	out := flag.String("out", "", "the BUILD file to write (required unless --list-boards)")
 	flag.Var(&menus, "menu", "a menu option to select, as <menu>=<option> (repeatable)")
+	flag.Var(&tools, "tool", "the BUILD label providing a tool package's headers, as <name>=<label> (repeatable): an include directory under {runtime.tools.<name>.path} is outside the core and is carried as a dep on the label")
 	flag.Parse()
 
 	if *core == "" {
@@ -67,6 +71,8 @@ func run() error {
 		Board:    *board,
 		Menu:     menus,
 		CcTarget: *ccTarget,
+		Arch:     *arch,
+		Tools:    tools,
 	})
 	if err != nil {
 		return err
@@ -105,5 +111,32 @@ func (m *menuFlags) Set(value string) error {
 		*m = menuFlags{}
 	}
 	(*m)[menu] = option
+	return nil
+}
+
+// toolFlags collects the repeated --tool <name>=<label> arguments.
+type toolFlags map[string]string
+
+func (t *toolFlags) String() string {
+	if t == nil || *t == nil {
+		return ""
+	}
+	var pairs []string
+	for tool, label := range *t {
+		pairs = append(pairs, tool+"="+label)
+	}
+	sort.Strings(pairs)
+	return strings.Join(pairs, ",")
+}
+
+func (t *toolFlags) Set(value string) error {
+	tool, label, found := strings.Cut(value, "=")
+	if !found || tool == "" || label == "" {
+		return fmt.Errorf("--tool wants <name>=<label>, got %q", value)
+	}
+	if *t == nil {
+		*t = toolFlags{}
+	}
+	(*t)[tool] = label
 	return nil
 }

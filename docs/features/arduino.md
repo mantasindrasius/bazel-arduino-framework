@@ -6,7 +6,10 @@ The module ships a generator for Arduino cores and a rule for third-party
 Arduino libraries. `board_gen` reads a core's `boards.txt` and `platform.txt`
 exactly as arduino-cli does and writes the core's `BUILD` file plus the
 matching `cc.target` flags, for any board id and any menu option, in the 1.x,
-2.x and 3.x core layouts. A core whose linking hooks preprocess its linker
+2.x and 3.x core layouts and in the recipe-driven layout the STM32duino core
+uses (its defines and include directories live in the compile recipe's flags
+section, its linker scripts and libraries in the combine recipe). A core whose
+linking hooks preprocess its linker
 scripts with the toolchain's compiler (the ESP8266 shape) gets one
 `prelink_ld` target per script in the generated BUILD, and its `-T` options
 name those targets. `arduino_library` wraps a third-party library as a
@@ -62,6 +65,21 @@ and `-g*` flags are left to Bazel's compilation mode. Go is compiled by
   `compiler.*.flags.<chip>`, `build.memory_type = {build.boot}_qspi`, SDK
   under `tools/sdk/<chip>/`), 3.x (`@{compiler.sdk.path}/flags/*` response
   files).
+- The recipe-driven layout (STM32duino 3.1.0): a core that defines no
+  `compiler.cpreprocessor.flags` and no `compiler.c.elf.libs` — its defines
+  and include directories live in the compile recipe's flags section
+  (`{build.info.flags}`, `{compiler.stm.extra_include}`,
+  `{compiler.arm.cmsis.c.flags}`), its linker scripts come from
+  `-Wl,--default-script`/`-Wl,--script` and its libraries from `-l` entries
+  in `recipe.c.combine.pattern`. The board's `build.mcu`/`build.variant` can
+  come from a menu (`pnum`), the platform's architecture is passed with
+  `--arch` when it is not the mcu (cortex-m4 boards, architecture `stm32`),
+  and include directories under a tool package outside the core
+  (`{runtime.tools.<name>.path}`, the CMSIS packs and the core's
+  `cores/arduino/api` submodule) are carried as deps on the BUILD labels
+  `--tool` maps them to. A recipe-driven core's macro values keep their
+  quotes and are re-escaped for Bazel; the ESP cores' tokenizing drops them,
+  the behaviour their goldens pin.
 - `arduino_library` detects the library layout the Arduino builder does:
   `src/` present (1.5 format: recursive under `src/`, include dir `src`),
   otherwise the legacy flat layout (root plus `utility/`, include dirs `.`
@@ -83,13 +101,22 @@ and `-g*` flags are left to Bazel's compilation mode. Go is compiled by
 ```sh
 bazel run @bazel_cc_hermetic//arduino:board_gen -- \
     --core <dir> --board <id> [--menu <menu>=<option> ...] \
-    [--cc-target <name>] [--list-boards] --out <file>
+    [--arch <arch>] [--tool <name>=<label> ...] [--cc-target <name>] \
+    [--list-boards] --out <file>
 ```
 
 - `--core` — the extracted core package's directory (holds `boards.txt` and
   `platform.txt`).
 - `--board` — a `boards.txt` board id.
 - `--menu` — a menu option to select, as `<menu>=<option>`, repeatable.
+- `--arch` — the platform's architecture (the `ARDUINO_ARCH_<arch>` define);
+  default: the upper-cased `build.mcu`, the ESP cores' convention. A platform
+  whose architecture is not its mcu (STM32duino) passes it.
+- `--tool` — the BUILD label providing a tool package's headers, as
+  `<name>=<label>`, repeatable: an include directory under
+  `{runtime.tools.<name>.path}` is outside the core and is carried as a dep
+  on the label. An include directory that names an unmapped tool is an error
+  naming the tool, not a broken include path.
 - `--cc-target` — the consumer's `cc.target` whose toolchain runs the core's
   prelink hooks; required when the core preprocesses linker scripts
   (`recipe.hooks.linking.prelink.*`), unused otherwise.
@@ -100,7 +127,17 @@ The generated `BUILD` file contains `:core` (core + variant sources, SDK
 headers, the recipe's defines and includes, the recipe's link group over the
 SDK archives, `alwayslink`), `:ld_scripts`, `:sdk_libs`, one `cc_import` per
 resolved prebuilt SDK library, and one `cc_library` per bundled
-`libraries/<name>`. A core with prelink hooks also gets a `prelink_tool`
+`libraries/<name>`. On a recipe-driven core the defines and include
+directories come from the compile recipe's flags section, a macro value keeps
+its quotes (re-escaped for Bazel's `$(...)`-safe quoting), the tool-package
+include directories arrive as deps on the labels `--tool` mapped them to, and
+the bundled libraries' and system tree's headers are declared as hdrs of
+their own globs (the SrcWrapper shims include the HAL driver sources
+textually). The `cc.target` snippet comes from `compiler.c.flags` and
+`compiler.cpp.flags`; a token that still holds an unexpanded builder
+placeholder (`@{build.path}/sketch/build.opt` of the recipe-driven cores —
+the Arduino builder writes that file when it runs the recipe) is dropped, not
+carried as a literal copt. A core with prelink hooks also gets a `prelink_tool`
 alias (the `cc.target`'s compiler, selected per exec host from the
 `@cc_toolchains` hub) and one `prelink_ld` target per hooked linker script:
 the rule preprocesses the script the way the core's hook does
@@ -362,6 +399,62 @@ fails when it drifts from what the tool would write today, and the sketch
 links PubSubClient v2.8 and the SDK's WiFi stack into a flashable esp8266
 image assembled from esptool's `elf2image` outputs by the Go `elf2bin` tool.
 
+The same generator covers a non-ESP platform: the STM32duino core (3.1.0) is
+recipe-driven — no `compiler.cpreprocessor.flags`, no `compiler.c.elf.libs` —
+and its board part number is a menu:
+
+```sh
+# once, in the workspace that vendors the core:
+bazel run @bazel_cc_hermetic//arduino:board_gen -- \
+    --core external/stm32duino --board Nucleo_64 \
+    --arch STM32 \
+    --tool CMSIS-6.3.0=@cmsis_6//:cmsis \
+    --tool CMSIS_DSP-1.17.0=@cmsis_dsp//:cmsis \
+    --tool cores/arduino/api=@arduino_api//:api \
+    --menu pnum=NUCLEO_F411RE --out core.BUILD
+```
+
+`--arch STM32` is the platform's architecture, not the cortex-m4 mcu
+upper-cased; the `--tool` mappings carry the CMSIS packs' and the core's
+`cores/arduino/api` submodule include directories (the API is a git submodule
+the release archive ships empty) as deps on their labels.
+
+```starlark
+# BUILD.bazel — the sketch as the imageless wiring arduino_project expands to for
+# its _elf target (this board has no ESP flash image; the macro's arduino_firmware
+# assembles esptool images for esp32/esp8266 only):
+cc_binary(
+    name = "sketch_sketch",
+    srcs = ["src/main.cpp"],
+    deps = [
+        "@stm32duino//:core",
+        "@stm32duino//:SrcWrapper",  # the bundled library the core's build pulls in
+    ],
+    additional_linker_inputs = ["@stm32duino//:ld_scripts"],
+    target_compatible_with = [
+        "@platforms//cpu:armv7e-mf",
+        "@platforms//os:none",
+    ],
+)
+
+cc_target_binary(
+    name = "sketch_elf",
+    binary = ":sketch_sketch",
+    target = "stm32f411",
+)
+```
+
+A fourth worked example lives in
+[`examples/arduino_stm32`](../../examples/arduino_stm32): the generated
+Nucleo-F411RE core BUILD is checked in, an `sh_test` fails when it drifts
+from what the tool would write today, the sketch's ELF is ARM (machine 40,
+vectors at 0x08000000, the sketch's `setup`/`loop` defined with C linkage —
+the ArduinoCore-API the core vendors declares them inside `extern "C"`), and
+the sketch prints on USART2 in QEMU (`netduinoplus2`, serial index 1) and in
+Renode (`stm32f412`). The QEMU test's binary alone links a no-op
+`SystemClock_Config` override (QEMU's F405 machine has no RCC model); the
+shipped sketch and the Renode test run the board's real clock config.
+
 ## Acceptance Criteria
 
 ### Functional
@@ -451,6 +544,24 @@ image assembled from esptool's `elf2image` outputs by the Go `elf2bin` tool.
   bytes to the FIFO.
 - ✅ **Completed**: `examples/arduino_lora//:generated_core_up_to_date_test`
   — the checked-in 2.0.14 generated BUILD matches what the tool writes today.
+- ✅ **Completed**: `//arduino:board_gen_stm32_test` — the STM32duino
+  fixture's `Nucleo_64` BUILD and target snippet equal their golden files
+  (the recipe-driven defines/includes, the `-Wl,--default-script`/`-Wl,--script`
+  linker scripts and the combine recipe's `-l` libraries; the ESP goldens are
+  unchanged, the recipe-driven define quoting is this family's only).
+- ✅ **Completed**: `examples/arduino_stm32//:generated_core_up_to_date_test`
+  — the checked-in generated BUILD matches what the tool writes today.
+- ✅ **Completed**: `examples/arduino_stm32//:sketch_elf_machine_test` /
+  `sketch_vectors_test` — the sketch ELF is ARM (machine 40) with vectors at
+  0x08000000.
+- ✅ **Completed**: `examples/arduino_stm32//:sketch_elf_test` — the ELF's
+  symbol table defines the sketch's `setup`/`loop` (C linkage: the
+  ArduinoCore-API's `Common.h` declares them inside `extern "C"`), `main` and
+  `Reset_Handler`.
+- ✅ **Completed**: `examples/arduino_stm32//:sketch_qemu_uart_test` — QEMU's
+  `netduinoplus2` prints the sketch's line on USART2 (serial index 1).
+- ✅ **Completed**: `examples/arduino_stm32//:sketch_renode_uart_test` —
+  Renode's `stm32f412` prints the sketch's line on `usart2`.
 
 ### Hermeticity
 
@@ -469,6 +580,13 @@ image assembled from esptool's `elf2image` outputs by the Go `elf2bin` tool.
   toolchains and memory-type handling).
 - The ESP8266 support is `nodemcuv2`-style boards only (one variant, one
   flash-size menu option tested).
+- `arduino_project` cannot express a board without an ESP flash image (its
+  `arduino_firmware` assembles esptool images for esp32/esp8266 only): a
+  non-ESP example — `examples/arduino_stm32` — writes the imageless wiring
+  the macro itself expands to for its `_elf` target. When a PR owning
+  `arduino/firmware.bzl` adds a non-esptool image mode, the example goes back
+  to a single `arduino_project` call
+  (`docs/todo/2026-11-28-arduino-project-esp-image-only.md`).
 - The emulated radio stops at the SPI register file and FIFO capture: real
   RF behaviour (airtime, range, interrupts) is not tested.
 

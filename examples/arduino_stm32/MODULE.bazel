@@ -1,0 +1,235 @@
+module(name = "example_arduino_stm32")
+
+bazel_dep(name = "bazel_cc_hermetic", version = "0.0.0")
+local_path_override(
+    module_name = "bazel_cc_hermetic",
+    path = "../..",
+)
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.28")
+bazel_dep(name = "rules_shell", version = "0.10.0")
+
+cc = use_extension("@bazel_cc_hermetic//cc:extensions.bzl", "cc")
+
+# The xPack rebuild of the Arm GNU Toolchain (arm-none-eabi gcc 15.2.1, newlib/newlib-nano).
+# developer.arm.com was unreachable when this was planned; xPack is hosted on GitHub with digests.
+cc.archive(
+    name = "arm_gcc",
+    host = "linux-x86_64",
+    sha256 = "da6a49ad4003944b823c6c93702a8787c922ab34bd7e918ec0eaf6933a9b1ff6",
+    strip_prefix = "xpack-arm-none-eabi-gcc-15.2.1-1.1",
+    urls = ["https://github.com/xpack-dev-tools/arm-none-eabi-gcc-xpack/releases/download/v15.2.1-1.1/xpack-arm-none-eabi-gcc-15.2.1-1.1-linux-x64.tar.gz"],
+)
+
+cc.archive(
+    name = "arm_gcc",
+    host = "macos-aarch64",
+    sha256 = "574082d35e49a2bcbdc355836b2a3ae5e5bb3b9456c9f5e37177db2ab4aad870",
+    strip_prefix = "xpack-arm-none-eabi-gcc-15.2.1-1.1",
+    urls = ["https://github.com/xpack-dev-tools/arm-none-eabi-gcc-xpack/releases/download/v15.2.1-1.1/xpack-arm-none-eabi-gcc-15.2.1-1.1-darwin-arm64.tar.gz"],
+)
+
+cc.archive(
+    name = "arm_gcc",
+    host = "macos-x86_64",
+    sha256 = "5be906a5194c3173e145a58048e5607ffff947773237802b93e55e23c415f1b6",
+    strip_prefix = "xpack-arm-none-eabi-gcc-15.2.1-1.1",
+    urls = ["https://github.com/xpack-dev-tools/arm-none-eabi-gcc-xpack/releases/download/v15.2.1-1.1/xpack-arm-none-eabi-gcc-15.2.1-1.1-darwin-x64.tar.gz"],
+)
+
+cc.compiler(
+    name = "arm_gcc",
+    archive = "arm_gcc",
+    family = "gcc",
+    # docs/deferred-answers/2026-11-28-esp-gcc15-dynconfig-gcc-exec-prefix.md: a relocated gcc 15
+    # may resolve its prefix absolutely; a relative GCC_EXEC_PREFIX keeps every path in the sandbox.
+    env = {"GCC_EXEC_PREFIX": "{archive_root}/lib/gcc/"},
+)
+
+CORTEX_M4F = [
+    "-mcpu=cortex-m4",
+    "-mthumb",
+    "-mfpu=fpv4-sp-d16",
+    "-mfloat-abi=hard",
+]
+
+cc.target(
+    name = "stm32f411",
+    compiler = "arm_gcc",
+    # The core's own flags come from platform.txt through the generated core.BUILD (board_gen).
+    copts = CORTEX_M4F,
+    # Not freestanding: that renders -nostdlib, but the startup needs gcc's crti/crtn and the
+    # archive's own newlib-nano (nano/nosys specs). Nothing comes from the host.
+    freestanding = False,
+    # The core's linkopts (the generated core.BUILD) already carry --specs=nano.specs;
+    # a second one makes gcc's spec renaming fail.
+    linkopts = CORTEX_M4F + [
+        "-Wl,--gc-sections",
+        "--specs=nosys.specs",
+    ],
+    static_cxx_runtime = False,
+    target_compatible_with = [
+        "@platforms//cpu:armv7e-mf",
+        "@platforms//os:none",
+    ],
+    tool_prefix = "arm-none-eabi-",
+    triple = "arm-none-eabi",
+)
+
+use_repo(cc, "cc_toolchains")
+
+register_toolchains("@cc_toolchains//:all")
+
+http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+
+# STM32duino 3.1.0 (Arduino_Core_STM32): cores/, variants/, system/ (HAL, LL, CMSIS device files).
+# core.BUILD is board_gen output for --board Nucleo_64 --menu pnum=NUCLEO_F411RE (checked in).
+http_archive(
+    name = "stm32duino",
+    build_file = "//:core.BUILD",
+    sha256 = "63e388a7e61dca41bfdd6b9e9bef55afd2a00a0dd6fac0c4d1f62ffaad0420e0",
+    strip_prefix = "Arduino_Core_STM32-3.1.0",
+    urls = ["https://github.com/stm32duino/Arduino_Core_STM32/archive/refs/tags/3.1.0.tar.gz"],
+)
+
+# The tool packages STM32duino's platform.txt names: CMSIS-6.3.0, CMSIS_DSP-1.17.0,
+# CMSIS_NN-7.0.0. Headers only: the generated core.BUILD carries each package as a dep
+# of :core (--tool in board_gen's arguments), and the cc_library's includes are how
+# those directories reach the core's compilation from outside its repository.
+_CMSIS_BUILD = """
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+package(default_visibility = ["//visibility:public"])
+
+cc_library(
+    name = "{name}",
+    hdrs = glob([
+{hdrs}
+    ], allow_empty = True),
+    includes = [
+{includes}
+    ],
+)
+"""
+
+http_archive(
+    name = "cmsis_6",
+    build_file_content = _CMSIS_BUILD.format(
+        name = "cmsis",
+        hdrs = '        "CMSIS/Core/Include/**/*.h",',
+        includes = '        "CMSIS/Core/Include",',
+    ),
+    sha256 = "331df74000876b8fb07933658cbf402c4d9f831b429258792d2c34ab5a6c5bf7",
+    strip_prefix = "CMSIS_6-6.3.0",
+    urls = ["https://github.com/ARM-software/CMSIS_6/archive/refs/tags/v6.3.0.tar.gz"],
+)
+
+http_archive(
+    name = "cmsis_dsp",
+    build_file_content = _CMSIS_BUILD.format(
+        name = "cmsis",
+        hdrs = '        "Include/**/*.h",\n        "PrivateInclude/**/*.h",',
+        includes = '        "Include",\n        "PrivateInclude",',
+    ),
+    sha256 = "68f1f5706aa5785fc3c20d18bfe1eac7d363f460337d24bafe5999bee417434b",
+    strip_prefix = "CMSIS-DSP-1.17.0",
+    urls = ["https://github.com/ARM-software/CMSIS-DSP/archive/refs/tags/v1.17.0.tar.gz"],
+)
+
+http_archive(
+    name = "cmsis_nn",
+    build_file_content = _CMSIS_BUILD.format(
+        name = "cmsis",
+        hdrs = '        "Include/**/*.h",',
+        includes = '        "Include",',
+    ),
+    sha256 = "cc2c0eb090d38bc4d42f87a6f789aa2497039510116e8defa1d5ff95e20981c7",
+    strip_prefix = "CMSIS-NN-7.0.0",
+    urls = ["https://github.com/ARM-software/CMSIS-NN/archive/refs/tags/v7.0.0.tar.gz"],
+)
+
+# The ArduinoCore-API the core's cores/arduino/api is a git submodule of (the release
+# archive ships it empty): pinned at the submodule commit STM32duino 3.1.0 points at.
+# include_prefix "api": the core's sources include the API headers as "api/Common.h"
+# (the submodule sits at cores/arduino/api); the archive's content is the API tree
+# itself, so the virtual include prefix puts it under api/ for the dependents.
+http_archive(
+    name = "arduino_api",
+    build_file_content = """
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+package(default_visibility = ["//visibility:public"])
+
+# The API sources are compiled into the core exactly as arduino-cli compiles them as
+# part of cores/arduino (Print.cpp, Stream.cpp, String.cpp, …): alwayslink, like :core,
+# because the vtables of the core's Serial class reference their symbols and Bazel
+# orders a dependent's archive before its dependencies'; --gc-sections drops the
+# unused ones. include_prefix "api": the core's sources include the API headers as
+# "api/Common.h" (the submodule sits at cores/arduino/api); the archive's content is
+# the API tree itself, so the virtual include prefix puts it under api/ for the
+# dependents. No `includes`: the archive's own dir must stay off the angle-include
+# search path — it holds the C++ String class header (String.h), and a macOS host's
+# case-insensitive filesystem resolves every `#include <string.h>` to it (the CI macOS
+# runs failed with 'memcpy was not declared' inside cstring, whose `#include
+# <string.h>` matched String.h); the API's own sources reach their siblings through
+# the quoted-include same-directory rule, and the dependents through the api/ prefix.
+cc_library(
+    name = "api",
+    srcs = glob(["*.cpp"], allow_empty = True),
+    hdrs = glob(["**/*.h"], allow_empty = True),
+    include_prefix = "api",
+    alwayslink = True,
+)
+""",
+    sha256 = "603e0d385f68c4771c4fd1dd96840c990af2cfc9eab3fbf881b0bc5f3e13360e",
+    strip_prefix = "ArduinoCore-API-bce6000b5b1aaa6cc15374ecdc0ba5c80136e93c",
+    urls = ["https://github.com/stm32duino/ArduinoCore-API/archive/bce6000b5b1aaa6cc15374ecdc0ba5c80136e93c.tar.gz"],
+)
+
+# Emulators — test tools, one archive per host, picked by the host's constraints in BUILD.bazel.
+_EMULATOR_BUILD = """
+filegroup(name = "files", srcs = glob(["**"], exclude = ["**/* *"]), visibility = ["//visibility:public"])
+exports_files(glob(["bin/*", "renode"], allow_empty = True))
+"""
+
+http_archive(
+    name = "qemu_arm_linux_x86_64",
+    build_file_content = _EMULATOR_BUILD,
+    sha256 = "203dc2c71e25fcf97b95181328e9b888cc8092ff404bffd4d267b9defabcb698",
+    strip_prefix = "xpack-qemu-arm-9.2.4-1",
+    urls = ["https://github.com/xpack-dev-tools/qemu-arm-xpack/releases/download/v9.2.4-1/xpack-qemu-arm-9.2.4-1-linux-x64.tar.gz"],
+)
+
+http_archive(
+    name = "qemu_arm_macos_aarch64",
+    build_file_content = _EMULATOR_BUILD,
+    sha256 = "2752ae3bdff112a8574373157ef1e0eb51fd50b1ee8554275f2ff20ba1ff1b6d",
+    strip_prefix = "xpack-qemu-arm-9.2.4-1",
+    urls = ["https://github.com/xpack-dev-tools/qemu-arm-xpack/releases/download/v9.2.4-1/xpack-qemu-arm-9.2.4-1-darwin-arm64.tar.gz"],
+)
+
+http_archive(
+    name = "qemu_arm_macos_x86_64",
+    build_file_content = _EMULATOR_BUILD,
+    sha256 = "c8be02219b4328624f696942aff8d6d5b98dbf07c6f2eb61adca12b7a120a140",
+    strip_prefix = "xpack-qemu-arm-9.2.4-1",
+    urls = ["https://github.com/xpack-dev-tools/qemu-arm-xpack/releases/download/v9.2.4-1/xpack-qemu-arm-9.2.4-1-darwin-x64.tar.gz"],
+)
+
+# Renode publishes portable builds for Linux only.
+http_archive(
+    name = "renode_linux_x86_64",
+    build_file_content = _EMULATOR_BUILD,
+    sha256 = "4ba7c68b59e2447f188ef4b4b112fcccd2802582c460beedceb63b84e5605a5f",
+    strip_prefix = "renode_1.17.0-portable",
+    urls = ["https://github.com/renode/renode/releases/download/v1.17.0/renode-1.17.0.linux-portable.tar.gz"],
+)
+
+http_archive(
+    name = "renode_linux_aarch64",
+    build_file_content = _EMULATOR_BUILD,
+    sha256 = "e9051578411441bfb47b77de0381cfba3badce03663367fab561472fd7807f1f",
+    strip_prefix = "renode_1.17.0-portable",
+    urls = ["https://github.com/renode/renode/releases/download/v1.17.0/renode-1.17.0.linux-arm64-portable.tar.gz"],
+)

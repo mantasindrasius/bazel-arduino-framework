@@ -33,6 +33,19 @@ type Options struct {
 	// the generated BUILD selects the tool of that target per exec host from the
 	// `@cc_toolchains` hub.
 	CcTarget string
+	// Arch is the platform's architecture (the ARDUINO_ARCH_<arch> define and
+	// build.info.flags' -DARDUINO_ARCH_{build.arch}). Empty: derived from build.mcu,
+	// upper-cased — the ESP cores' convention (their build.arch is the mcu). A platform
+	// whose architecture is not its mcu (STM32duino: cortex-m4 boards, architecture
+	// stm32) passes it, as arduino-cli does from the platform's architecture directory.
+	Arch string
+	// Tools maps a tool package name to the BUILD label that provides its headers.
+	// platform.txt properties reference tool packages with {runtime.tools.<name>.path};
+	// an include directory under such a path is outside the core's repository, so it is
+	// not an include directory of the generated BUILD file — it is carried as a dep on
+	// the label (a cc_library of the tool's repository that declares its include
+	// directories). Includes that name an unmapped tool are an error.
+	Tools map[string]string
 }
 
 // Result is what one generation produces.
@@ -69,6 +82,7 @@ type core struct {
 	core     *properties.Map  // platform.txt alone: the core's own name and version
 	boards   *properties.Map  // boards.txt alone, for file-order iteration
 	ccTarget string           // the consumer's cc.target whose toolchain runs the prelink hooks
+	tools    map[string]string // tool package name -> the BUILD label providing its headers
 }
 
 // Generate renders the BUILD file and the target snippet for opts.
@@ -160,6 +174,25 @@ func load(opts Options) (*core, error) {
 	// namespace, the board winning (as when a menu option overrides a compiler flag).
 	props.Merge(board)
 
+	// The paths arduino-cli provides around the platform: the core's and the variant's
+	// own directories and the platform's system tree. Relative to the core directory —
+	// the generated BUILD file lives in the core's repository, so nothing may name the
+	// extraction path.
+	if core := board.Get("build.core"); core != "" {
+		props.Set("build.core.path", filepath.ToSlash(filepath.Join("cores", core)))
+		props.Set("build.system.path", "system")
+	}
+	if variant := board.Get("build.variant"); variant != "" {
+		props.Set("build.variant.path", filepath.ToSlash(filepath.Join("variants", variant)))
+	}
+	// The architecture: the platform's, or the mcu upper-cased (the ESP cores', where
+	// arduino-cli's architecture directory name happens to be the mcu).
+	arch := opts.Arch
+	if arch == "" {
+		arch = strings.ToUpper(board.Get("build.mcu"))
+	}
+	props.Set("build.arch", arch)
+
 	return &core{
 		coreDir:  dir,
 		props:    props,
@@ -168,6 +201,7 @@ func load(opts Options) (*core, error) {
 		core:     platformProps,
 		boards:   boardsProps,
 		ccTarget: opts.CcTarget,
+		tools:    opts.Tools,
 	}, nil
 }
 
@@ -269,15 +303,32 @@ func (c *core) rel(path string) string {
 // escaped quote (\") is a literal backslash-quote pair wherever it stands — the recipes
 // and the 3.x response files quote macro values with it and the define must reach the
 // compiler with the quotes in place; the enclosing quotes are dropped.
-func splitFlags(line string) []string {
+//
+// A quoted run enclosing a whole token ("-I…") loses its enclosing quotes in both
+// modes. With keepQuotes, a quoted run inside a token keeps its quotes: a recipe-driven
+// core writes its macro values plainly quoted (-DVARIANT_H="…", -DBOARD_NAME="…") and a
+// #include macro needs its quotes; with plain tokenizing (the ESP cores') an interior
+// quoted run's quotes are dropped, the behaviour the ESP goldens pin.
+func splitFlags(line string, keepQuotes bool) []string {
 	var tokens []string
 	var token strings.Builder
-	quoted := false
+	quoted := false // inside a quoted run
+	quotes := 0     // structural quote characters seen in the current token
 	flush := func() {
-		if token.Len() > 0 {
-			tokens = append(tokens, token.String())
-			token.Reset()
+		if token.Len() == 0 {
+			return
 		}
+		tok := token.String()
+		if quotes == 2 && tok[0] == '"' && tok[len(tok)-1] == '"' {
+			// The token is one quoted run: the enclosing quotes are the
+			// tokenization's, not the value's.
+			tok = tok[1 : len(tok)-1]
+		}
+		if tok != "" {
+			tokens = append(tokens, tok)
+		}
+		token.Reset()
+		quotes = 0
 	}
 	for i := 0; i < len(line); i++ {
 		r := line[i]
@@ -287,6 +338,10 @@ func splitFlags(line string) []string {
 			i++
 		case r == '"':
 			quoted = !quoted
+			if keepQuotes {
+				token.WriteByte(r)
+			}
+			quotes++
 		case (r == ' ' || r == '\t' || r == '\n' || r == '\r') && !quoted:
 			flush()
 		default:
@@ -300,12 +355,12 @@ func splitFlags(line string) []string {
 // flagTokens expands a recipe's flag string into tokens: splitFlags plus the expansion of
 // response files (@path — a 3.x core keeps its flags in tools/sdk/<mcu>/flags/*), whose
 // contents are tokens too.
-func (c *core) flagTokens(line string, depth int) ([]string, error) {
+func (c *core) flagTokens(line string, depth int, keepQuotes bool) ([]string, error) {
 	if depth > 4 {
 		return nil, fmt.Errorf("response files nested too deep at %s", line)
 	}
 	var tokens []string
-	for _, token := range splitFlags(line) {
+	for _, token := range splitFlags(line, keepQuotes) {
 		path, ok := strings.CutPrefix(token, "@")
 		if !ok {
 			tokens = append(tokens, token)
@@ -314,10 +369,12 @@ func (c *core) flagTokens(line string, depth int) ([]string, error) {
 		if strings.ContainsRune(path, '{') {
 			// A response file whose path still holds an unexpanded builder
 			// placeholder ({build.path}/build_opt.h of the 2.x cores: the
-			// Arduino builder writes it when it runs the recipe), so the file
-			// it names does not exist in the core to read. The token passes
-			// through unexpanded — the readers that care about the tokens'
-			// content (the recipe defines) filter placeholder tokens out.
+			// Arduino builder writes it when it runs the recipe; STM32duino's
+			// @{build.opt.path} lives in the sketch's build directory, written
+			// by the platform's prebuild hook), so the file it names does not
+			// exist in the core to read. The token passes through unexpanded —
+			// the readers that care about the tokens' content (the recipe
+			// defines) filter placeholder tokens out.
 			tokens = append(tokens, token)
 			continue
 		}
@@ -326,7 +383,7 @@ func (c *core) flagTokens(line string, depth int) ([]string, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reading response file %s: %w", c.rel(path), err)
 		}
-		expanded, err := c.flagTokens(string(content), depth+1)
+		expanded, err := c.flagTokens(string(content), depth+1, keepQuotes)
 		if err != nil {
 			return nil, err
 		}
@@ -345,15 +402,59 @@ func (c *core) resolve(path string) *paths.Path {
 	return c.coreDir.Join(path)
 }
 
-// preprocessorFlags walks the tokens of compiler.cpreprocessor.flags (with response files
-// expanded) and returns the defines (-D) and the include directories (-I, -iprefix +
-// -iwithprefixbefore), in flag order.
-func (c *core) preprocessorFlags(line string) (defines, includes []string, err error) {
-	tokens, err := c.flagTokens(line, 0)
-	if err != nil {
-		return nil, nil, err
+// toolOf returns the tool package a path references, when it names one: a
+// {runtime.tools.<name>.path}… property that arduino-cli resolves to the installed
+// tool package, which lives outside the core's repository.
+func toolOf(path string) (string, bool) {
+	const marker = "{runtime.tools."
+	i := strings.Index(path, marker)
+	if i < 0 {
+		return "", false
 	}
+	name, _, _ := strings.Cut(path[i+len(marker):], ".path")
+	return name, true
+}
+
+// preprocessorFlags walks the tokens of compiler.cpreprocessor.flags (with response
+// files expanded) and returns the defines (-D), the include directories (-I,
+// -iprefix + -iwithprefixbefore, relative to the core, in flag order) and the BUILD
+// labels of the mapped tool packages whose include directories live outside the core.
+func (c *core) preprocessorFlags(line string) (defines, includes, toolLabels []string, err error) {
+	tokens, err := c.flagTokens(line, 0, false)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return c.flagsFromTokens(tokens, false)
+}
+
+// compileRecipeFlags walks the flags section of recipe.c.o.pattern — everything before
+// its {includes} placeholder. A recipe-driven core (STM32duino) carries its defines and
+// include directories there ({build.info.flags}, {compiler.stm.extra_include},
+// {compiler.arm.cmsis.c.flags}); it defines no compiler.cpreprocessor.flags.
+func (c *core) compileRecipeFlags() (defines, includes, toolLabels []string, err error) {
+	tokens, err := c.flagTokens(c.prop("recipe.c.o.pattern"), 0, true)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for i, token := range tokens {
+		if token == "{includes}" {
+			tokens = tokens[:i]
+			break
+		}
+	}
+	return c.flagsFromTokens(tokens, true)
+}
+
+// flagsFromTokens walks a token stream for the -D and -I flags (with -iprefix +
+// -iwithprefixbefore) of a compile: the defines in flag order, the include directories
+// that live inside the core (relative, in flag order), and the BUILD labels of the
+// mapped tool packages whose include directories live outside it. keepQuotes marks the
+// recipe-driven tokenizing: its define values keep their quotes and are re-escaped for
+// Bazel (see escapeDefineQuotes); the ESP tokenizing drops them, the behaviour its
+// goldens pin.
+func (c *core) flagsFromTokens(tokens []string, keepQuotes bool) (defines, includes, toolLabels []string, err error) {
 	prefix := ""
+	seenTools := map[string]bool{}
 	for i := 0; i < len(tokens); i++ {
 		token := tokens[i]
 		switch {
@@ -363,8 +464,22 @@ func (c *core) preprocessorFlags(line string) (defines, includes []string, err e
 				i++
 				dir = tokens[i]
 			}
-			if dir != "" {
-				includes = append(includes, c.rel(dir))
+			if dir == "" {
+				continue
+			}
+			include, label, err := c.includeTarget(dir)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if label != "" {
+				if !seenTools[label] {
+					seenTools[label] = true
+					toolLabels = append(toolLabels, label)
+				}
+				continue
+			}
+			if include != "" {
+				includes = append(includes, include)
 			}
 		case strings.HasPrefix(token, "-iprefix"):
 			prefix = token[len("-iprefix"):]
@@ -374,16 +489,105 @@ func (c *core) preprocessorFlags(line string) (defines, includes []string, err e
 				i++
 				dir = tokens[i]
 			}
-			if dir != "" {
-				includes = append(includes, c.rel(filepath.Join(prefix, dir)))
+			if dir == "" {
+				continue
+			}
+			include, label, err := c.includeTarget(filepath.Join(prefix, dir))
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if label != "" {
+				if !seenTools[label] {
+					seenTools[label] = true
+					toolLabels = append(toolLabels, label)
+				}
+				continue
+			}
+			if include != "" {
+				includes = append(includes, include)
 			}
 		case strings.HasPrefix(token, "-D"):
 			if define := token[2:]; define != "" {
+				if keepQuotes {
+					define = escapeDefineQuotes(define)
+				}
 				defines = append(defines, define)
 			}
 		}
 	}
-	return defines, includes, nil
+	return defines, includes, toolLabels, nil
+}
+
+// escapeDefineQuotes escapes the plain double quotes of a define's value. Bazel unquotes
+// a cc define's value the way a shell would (a backslash-escaped quote reaches the
+// compiler as a quote, a plain quote is eaten as a delimiter), so a macro value that
+// must carry quotes — STM32duino's build.info.flags write -DVARIANT_H="…" for the
+// #include VARIANT_H — goes to the compiler in the escaped form the recipes themselves
+// use.
+func escapeDefineQuotes(define string) string {
+	if !strings.Contains(define, `"`) {
+		return define
+	}
+	var b strings.Builder
+	for i := 0; i < len(define); i++ {
+		if define[i] == '"' && (i == 0 || define[i-1] != '\\') {
+			b.WriteString(`\"`)
+			continue
+		}
+		b.WriteByte(define[i])
+	}
+	return b.String()
+}
+
+// includeTarget classifies an include directory of a compile: the include path relative
+// to the core when it lives inside it (the directory exists in the core package), the
+// BUILD label of the mapped tool providing it when it lives under
+// {runtime.tools.<name>.path}, or "" (skipped) when it is the sketch's own directory
+// ({build.source.path} — the consumer's package, not the core's).
+//
+// A directory the core package does not carry is outside it even when its path lies
+// under the core — STM32duino's cores/arduino/api is a git submodule, empty in the
+// release archive — and must be mapped: --tool keys are either tool package names
+// ({runtime.tools.<name>.path}…) or path prefixes relative to the core. The longest
+// matching prefix wins. A directory that is neither is an error: an include directory
+// nothing provides would only fail the compile later, with less to go on.
+func (c *core) includeTarget(dir string) (include, label string, err error) {
+	if strings.Contains(dir, "{build.source.path}") {
+		return "", "", nil
+	}
+	if name, ok := toolOf(dir); ok {
+		label, mapped := c.tools[name]
+		if !mapped {
+			return "", "", fmt.Errorf(
+				"include directory %s names tool package %q: pass --tool %s=<label>, the cc_library of the tool's repository that declares its include directories",
+				dir, name, name)
+		}
+		return "", label, nil
+	}
+	if !strings.Contains(dir, "{") {
+		// A relative directory may climb out and back (…/cores/arduino/../../libraries):
+		// judge and emit the cleaned path.
+		dir = filepath.Clean(dir)
+	}
+	if c.resolve(dir).Exist() {
+		return c.rel(dir), "", nil
+	}
+	best := ""
+	for key := range c.tools {
+		if strings.HasPrefix(key, "{runtime.tools.") {
+			continue // tool package names are matched above, through toolOf
+		}
+		if !strings.HasPrefix(dir, key) {
+			continue
+		}
+		if key == dir || (len(key) > len(best) && strings.HasPrefix(dir[len(key):], "/")) {
+			best = key
+		}
+	}
+	if best != "" {
+		return "", c.tools[best], nil
+	}
+	return "", "", nil
 }
 
 // compileFlags splits compiler.c.flags and compiler.cpp.flags into the three groups the
@@ -391,7 +595,7 @@ func (c *core) preprocessorFlags(line string) (defines, includes []string, err e
 // the C++-only ones, and the C-only ones. -O*, -g*, -MMD and -c are dropped: Bazel owns
 // them through the compilation mode.
 func (c *core) compileFlags() (common, cxxOnly, cOnly []string, err error) {
-	cppTokens, err := c.flagTokens(c.prop("compiler.cpp.flags"), 0)
+	cppTokens, err := c.flagTokens(c.prop("compiler.cpp.flags"), 0, false)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -399,13 +603,13 @@ func (c *core) compileFlags() (common, cxxOnly, cOnly []string, err error) {
 	for _, token := range cppTokens {
 		cppSet[token] = true
 	}
-	cTokens, err := c.flagTokens(c.prop("compiler.c.flags"), 0)
+	cTokens, err := c.flagTokens(c.prop("compiler.c.flags"), 0, false)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	inCpp := map[string]bool{}
 	for _, token := range cTokens {
-		if dropped(token) {
+		if dropped(token) || includeFlag(token) || placeholderFlag(token) {
 			continue
 		}
 		if cppSet[token] {
@@ -416,7 +620,7 @@ func (c *core) compileFlags() (common, cxxOnly, cOnly []string, err error) {
 		}
 	}
 	for _, token := range cppTokens {
-		if dropped(token) || inCpp[token] {
+		if dropped(token) || inCpp[token] || includeFlag(token) || placeholderFlag(token) {
 			continue
 		}
 		cxxOnly = append(cxxOnly, token)
@@ -424,9 +628,28 @@ func (c *core) compileFlags() (common, cxxOnly, cOnly []string, err error) {
 	return common, cxxOnly, cOnly, nil
 }
 
+// placeholderFlag is a token that still holds an unexpanded builder placeholder
+// ({build.path}/sketch/build.opt of the recipe-driven cores: the Arduino builder
+// writes the file when it runs the recipe). Nothing of it exists at generation
+// time, and the cc.target snippet must not carry a literal placeholder as a copt —
+// the flagTokens passthrough keeps such a token in the stream for the readers
+// that filter placeholders themselves (the recipe defines); the target snippet
+// drops it here.
+func placeholderFlag(flag string) bool {
+	return strings.ContainsRune(flag, '{')
+}
+
 func dropped(flag string) bool {
 	return strings.HasPrefix(flag, "-O") || strings.HasPrefix(flag, "-g") ||
 		flag == "-MMD" || flag == "-c"
+}
+
+// includeFlag is a compile flag that names an include directory (-I, -iprefix,
+// -iwithprefixbefore): the generated core declares its include directories itself
+// (the :core target's includes), not in the cc.target snippet.
+func includeFlag(token string) bool {
+	return strings.HasPrefix(token, "-I") || strings.HasPrefix(token, "-iprefix") ||
+		strings.HasPrefix(token, "-iwithprefixbefore")
 }
 
 // sdkLib is a prebuilt SDK library a -l option resolved to inside the core.
@@ -488,20 +711,20 @@ func (c *core) linkFlags() (linkopts, ldScripts []string, libs []sdkLib, libToke
 		c.prop("recipe.c.combine.pattern"),
 		c.prop("compiler.c.elf.flags"),
 	} {
-		tokens, err := c.flagTokens(source, 0)
+		tokens, err := c.flagTokens(source, 0, false)
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
 		searchDirs = append(searchDirs, c.searchDirs(tokens)...)
 	}
 	if extra, ok := c.get("compiler.c.elf.extra_flags"); ok && extra != "" {
-		tokens, err := c.flagTokens(extra, 0)
+		tokens, err := c.flagTokens(extra, 0, false)
 		if err != nil {
 			return nil, nil, nil, nil, err
 		}
 		searchDirs = append(searchDirs, c.searchDirs(tokens)...)
 	}
-	tokens, err := c.flagTokens(c.prop("compiler.c.elf.flags"), 0)
+	tokens, err := c.flagTokens(c.prop("compiler.c.elf.flags"), 0, false)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -544,7 +767,7 @@ func (c *core) linkFlags() (linkopts, ldScripts []string, libs []sdkLib, libToke
 	}
 
 	libsLine := c.prop("compiler.c.elf.libs")
-	libsTokens, err := c.flagTokens(libsLine, 0)
+	libsTokens, err := c.flagTokens(libsLine, 0, false)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
@@ -569,6 +792,190 @@ func (c *core) linkFlags() (linkopts, ldScripts []string, libs []sdkLib, libToke
 	return linkopts, ldScripts, libs, libTokens, nil
 }
 
+// ldScriptTarget is a linker script exposed as its own BUILD target: the $(execpath) of
+// the linkopts reference the target, not the script's path — a path with parentheses
+// (STM32duino's variant directories, e.g. F411R(C-E)T) would end the $(...) expression
+// early.
+type ldScriptTarget struct {
+	name string
+	rel  string
+}
+
+// scriptTarget returns the BUILD target name of a linker script relative to the core,
+// adding it to targets when new. The name is ld_script_ plus the path with the
+// characters a BUILD target name may not carry replaced by underscores; two different
+// scripts colliding on one name are an error.
+func (c *core) scriptTarget(rel string, targets *[]ldScriptTarget) (string, error) {
+	var b strings.Builder
+	b.WriteString("ld_script_")
+	for _, r := range rel {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
+			r == '_', r == '.', r == '-', r == '=':
+			b.WriteRune(r)
+		default:
+			b.WriteRune('_')
+		}
+	}
+	name := b.String()
+	for _, target := range *targets {
+		if target.name != name {
+			continue
+		}
+		if target.rel == rel {
+			return name, nil
+		}
+		return "", fmt.Errorf("linker scripts %s and %s collide on the BUILD target name %s", target.rel, rel, name)
+	}
+	*targets = append(*targets, ldScriptTarget{name: name, rel: rel})
+	return name, nil
+}
+
+// recipeLinkFlags walks the combine recipe of a recipe-driven core — one that keeps its
+// whole link command in recipe.c.combine.pattern and defines no compiler.c.elf.libs
+// (STM32duino: the recipe carries the linker scripts as -Wl,--default-script and
+// -Wl,--script, and the libraries as -l options around {object_files} and
+// {archive_file_path}). It returns the linkopts before the recipe's link group, the
+// linker scripts, the group's lib tokens and the linkopts after it (the -lm, -lgcc and
+// -lstdc++ the group closes before), in recipe order.
+//
+// Tokens that name the build's own artifacts — the compiler driver, -o and the map
+// file, {object_files}, {archive_file_path}, -L{build.path} — are dropped: Bazel owns
+// the link line's inputs and outputs.
+func (c *core) recipeLinkFlags() (linkopts, ldScripts []string, libs []sdkLib, libTokens []libToken, post []string, scriptTargets []ldScriptTarget, err error) {
+	recipe := c.prop("recipe.c.combine.pattern")
+	if recipe == "" {
+		return nil, nil, nil, nil, nil, nil, fmt.Errorf(
+			"no compiler.c.elf.libs and no recipe.c.combine.pattern: nothing carries the link")
+	}
+	var searchDirs []string
+	for _, source := range []string{recipe, c.prop("compiler.c.elf.flags")} {
+		tokens, err := c.flagTokens(source, 0, true)
+		if err != nil {
+			return nil, nil, nil, nil, nil, nil, err
+		}
+		searchDirs = append(searchDirs, c.searchDirs(tokens)...)
+	}
+	tokens, err := c.flagTokens(recipe, 0, true)
+	if err != nil {
+		return nil, nil, nil, nil, nil, nil, err
+	}
+	seen := map[string]bool{} // a -l resolved twice is one library
+	const (
+		preGroup = iota
+		inGroup
+		postGroup
+	)
+	section := preGroup
+	for i := 0; i < len(tokens); i++ {
+		token := tokens[i]
+		switch {
+		case token == "-Wl,--start-group":
+			section = inGroup
+			continue
+		case token == "-Wl,--end-group":
+			section = postGroup
+			continue
+		case token == "-o":
+			i++ // the ELF path is the build's, not the core's
+			continue
+		case strings.Contains(token, "{"):
+			// The compiler driver ({compiler.path}{compiler.c.elf.cmd}), the object
+			// files and the core archive ({object_files}, {archive_file_path}), the
+			// map file and the build dir's -L: the build's own, not linkopts.
+			continue
+		}
+		var emit func(token string)
+		switch section {
+		case preGroup:
+			emit = func(token string) { linkopts = append(linkopts, token) }
+		case inGroup:
+			emit = func(token string) { libTokens = append(libTokens, libToken{raw: token}) }
+		default:
+			emit = func(token string) { post = append(post, token) }
+		}
+		switch {
+		case strings.HasPrefix(token, "-L"):
+			// Already collected into searchDirs above.
+			if token == "-L" {
+				i++
+			}
+		case strings.HasPrefix(token, "-Wl,--default-script="), strings.HasPrefix(token, "-Wl,--script="):
+			option := "-Wl,--default-script="
+			if strings.HasPrefix(token, "-Wl,--script=") {
+				option = "-Wl,--script="
+			}
+			script := token[len(option):]
+			if !c.resolve(script).Exist() {
+				emit(token)
+				continue
+			}
+			rel := c.rel(script)
+			target, err := c.scriptTarget(rel, &scriptTargets)
+			if err != nil {
+				return nil, nil, nil, nil, nil, nil, err
+			}
+			ldScripts = append(ldScripts, rel)
+			emit(option + "$(execpath :" + target + ")")
+		case strings.HasPrefix(token, "-T"):
+			name := token[2:]
+			if name == "" && i+1 < len(tokens) {
+				i++
+				name = tokens[i]
+			}
+			if name == "" {
+				continue
+			}
+			script := c.resolveIn(searchDirs, name)
+			if script == "" {
+				emit("-T")
+				emit(name)
+				continue
+			}
+			target, err := c.scriptTarget(script, &scriptTargets)
+			if err != nil {
+				return nil, nil, nil, nil, nil, nil, err
+			}
+			ldScripts = append(ldScripts, script)
+			emit("-T$(execpath :" + target + ")")
+		case strings.HasPrefix(token, "-u"):
+			symbol := token[2:]
+			if symbol == "" && i+1 < len(tokens) {
+				i++
+				symbol = tokens[i]
+			}
+			if symbol != "" {
+				emit("-Wl,-u,"+symbol)
+			}
+		case strings.HasPrefix(token, "-l"):
+			name := token[2:]
+			if name == "" && i+1 < len(tokens) {
+				i++
+				name = tokens[i]
+			}
+			if name == "" {
+				emit(token)
+				continue
+			}
+			archive := c.resolveIn(searchDirs, "lib"+name+".a")
+			if archive == "" {
+				// Not inside the core: the compiler driver finds it — newlib's
+				// libc, libm, libgcc, libstdc++.
+				emit(token)
+				continue
+			}
+			if !seen[name] {
+				seen[name] = true
+				libs = append(libs, sdkLib{name: name, archive: archive})
+			}
+			libTokens = append(libTokens, libToken{lib: &sdkLib{name: name, archive: archive}})
+		default:
+			emit(token)
+		}
+	}
+	return linkopts, ldScripts, libs, libTokens, post, scriptTargets, nil
+}
+
 // resolveIn returns name found in one of the directories (relative to the core), or ""
 // when no directory holds it.
 func (c *core) resolveIn(dirs []string, name string) string {
@@ -590,7 +997,7 @@ func (c *core) resolveIn(dirs []string, name string) string {
 // compiles with -D{build.sdk}=1 and the lwip menu's flags — and the C and C++
 // recipes pass the same board defines, so the C recipe's are the board's.
 func (c *core) recipeDefines(recipe string) ([]string, error) {
-	tokens, err := c.flagTokens(c.prop(recipe), 0)
+	tokens, err := c.flagTokens(c.prop(recipe), 0, false)
 	if err != nil {
 		return nil, err
 	}
@@ -680,7 +1087,7 @@ func (c *core) prelinkSteps() ([]prelinkStep, error) {
 			// directory (the ESP8266 core copies {build.flash_ld} there to
 			// preprocess it in the next hook). The copy's source is the
 			// step's real input.
-			tokens := splitFlags(c.prop(key))
+			tokens := splitFlags(c.prop(key), false)
 			if len(tokens) < 2 {
 				return nil, fmt.Errorf("prelink hook %d: expected \"<cp> <source> <destination>\", got %s", i, strings.Join(tokens, " "))
 			}
@@ -696,7 +1103,7 @@ func (c *core) prelinkSteps() ([]prelinkStep, error) {
 		case strings.Contains(raw, "{compiler."):
 			// The hook runs the toolchain's compiler: the preprocessing
 			// whose output the generated BUILD must produce.
-			step, err := c.parsePreprocessHook(i, splitFlags(c.prop(key)), copies)
+			step, err := c.parsePreprocessHook(i, splitFlags(c.prop(key), false), copies)
 			if err != nil {
 				return nil, err
 			}

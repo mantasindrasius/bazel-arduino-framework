@@ -38,9 +38,11 @@ _TESTDATA = glob(["testdata/**"])
 ) for case in [
     "1x",
     "2x",
+    "2x_recipe",
     "3x",
     "menu",
     "prelink",
     "shared_variant",
     "list",
+    "stm32",
 ]]
