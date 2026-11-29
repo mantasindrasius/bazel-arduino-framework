@@ -1,4 +1,4 @@
-"""Public Arduino rules of bazel_cc_hermetic."""
+"""Public Arduino rules of bazel_arduino_framework."""
 
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("//arduino:firmware.bzl", _arduino_firmware = "arduino_firmware", _arduino_objcopy_image = "arduino_objcopy_image", _arduino_ota = "arduino_ota", _arduino_project = "arduino_project", _arduino_upload = "arduino_upload")

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/mantasindrasius/bazel-cc-hermetic/arduino/elf2bin"
+	"github.com/mantasindrasius/bazel-arduino-framework/arduino/elf2bin"
 )
 
 func main() {

@@ -12,7 +12,7 @@ Re-exported from //arduino:defs.bzl with:
 load("@cc_toolchains//:targets.bzl", "FAMILIES_WITH_OBJCOPY", "TARGET_FAMILIES")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("//arduino:sketch.bzl", "arduino_sketch")
-load("//cc:defs.bzl", "cc_target_binary")
+load("@bazel_cc_hermetic//cc:defs.bzl", "cc_target_binary")
 
 CHIPS = ["esp32", "esp8266"]
 

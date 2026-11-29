@@ -4,7 +4,7 @@ package(default_visibility = ["//visibility:public"])
 
 exports_files(["defs.bzl", "file_dir.bzl"])
 
-# bazel run @bazel_cc_hermetic//arduino:board_gen -- --core <dir> --board <id> \
+# bazel run @bazel_arduino_framework//arduino:board_gen -- --core <dir> --board <id> \
 #     [--menu <menu>=<option> ...] [--submodule <dir>=<label>] [--cc-target <name>] [--list-boards] --out <file>
 alias(
     name = "board_gen",
@@ -14,7 +14,7 @@ alias(
 go_library(
     name = "boardgen",
     srcs = ["boardgen/boardgen.go", "boardgen/render.go"],
-    importpath = "github.com/mantasindrasius/bazel-cc-hermetic/arduino/boardgen",
+    importpath = "github.com/mantasindrasius/bazel-arduino-framework/arduino/boardgen",
     deps = [
         "@com_github_arduino_go_paths_helper//:go-paths-helper",
         "@com_github_arduino_go_properties_orderedmap//:go-properties-orderedmap",

@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/mantasindrasius/bazel-cc-hermetic/arduino/prelink"
+	"github.com/mantasindrasius/bazel-arduino-framework/arduino/prelink"
 )
 
 func main() {

@@ -3,7 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "elf2bin",
     srcs = ["elf2bin.go"],
-    importpath = "github.com/mantasindrasius/bazel-cc-hermetic/arduino/elf2bin",
+    importpath = "github.com/mantasindrasius/bazel-arduino-framework/arduino/elf2bin",
     visibility = ["//arduino:__subpackages__"],
 )
 

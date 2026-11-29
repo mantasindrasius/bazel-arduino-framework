@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/mantasindrasius/bazel-cc-hermetic/arduino/parttool"
+	"github.com/mantasindrasius/bazel-arduino-framework/arduino/parttool"
 )
 
 func main() {

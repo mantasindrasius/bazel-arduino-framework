@@ -1,4 +1,5 @@
 .ijwb
 .vscode
 bazel-*
-tmp/ 
+tmp/
+.worktrees/

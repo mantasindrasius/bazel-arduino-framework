@@ -1,6 +1,6 @@
 // Command board_gen writes the BUILD file of an Arduino core for one board.
 //
-//	bazel run @bazel_cc_hermetic//arduino:board_gen -- --core <dir> --board <id> \
+//	bazel run @bazel_arduino_framework//arduino:board_gen -- --core <dir> --board <id> \
 //	    [--menu <menu>=<option> ...] [--arch <arch>] [--tool <name>=<label> ...] \
 //	    [--list-boards] --out <file>
 package main
@@ -13,7 +13,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/mantasindrasius/bazel-cc-hermetic/arduino/boardgen"
+	"github.com/mantasindrasius/bazel-arduino-framework/arduino/boardgen"
 )
 
 func main() {

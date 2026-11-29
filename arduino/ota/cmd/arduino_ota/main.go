@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/mantasindrasius/bazel-cc-hermetic/arduino/ota"
+	"github.com/mantasindrasius/bazel-arduino-framework/arduino/ota"
 )
 
 func main() {

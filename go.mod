@@ -1,4 +1,4 @@
-module github.com/mantasindrasius/bazel-cc-hermetic
+module github.com/mantasindrasius/bazel-arduino-framework
 
 go 1.26
 

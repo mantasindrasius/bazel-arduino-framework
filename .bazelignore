@@ -2,3 +2,6 @@
 # or tests/extension_errors_test.sh, never as part of the root module's //...
 examples
 tests/fixtures
+
+# nested git worktrees (the parent repo keeps its own)
+.worktrees/

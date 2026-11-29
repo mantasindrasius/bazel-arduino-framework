@@ -3,7 +3,7 @@ load("@rules_go//go:def.bzl", "go_library", "go_test")
 go_library(
     name = "parttool",
     srcs = ["parttool.go"],
-    importpath = "github.com/mantasindrasius/bazel-cc-hermetic/arduino/parttool",
+    importpath = "github.com/mantasindrasius/bazel-arduino-framework/arduino/parttool",
     visibility = ["//arduino:__subpackages__"],
 )
 

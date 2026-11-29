@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/mantasindrasius/bazel-cc-hermetic/arduino/sketch"
+	"github.com/mantasindrasius/bazel-arduino-framework/arduino/sketch"
 )
 
 func fail(format string, args ...any) {
