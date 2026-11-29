@@ -1,1 +1,5 @@
-exports_files(["MODULE.bazel", "go.mod", "go.sum"])
+exports_files([
+    "MODULE.bazel",
+    "go.mod",
+    "go.sum",
+])

@@ -15,8 +15,8 @@ bazel_dep(name = "gazelle", version = "0.54.0")
 bazel_dep(name = "bazel_cc_hermetic", version = "0.0.0")
 git_override(
     module_name = "bazel_cc_hermetic",
-    remote = "https://github.com/mantasindrasius/bazel-cc-hermetic.git",
     commit = "5960394992d814b7fe33c316507b6e88360bc6b3",
+    remote = "https://github.com/mantasindrasius/bazel-cc-hermetic.git",
 )
 
 # The cc extension hub stays in bazel_cc_hermetic. This module declares no tags:
