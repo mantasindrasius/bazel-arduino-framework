@@ -6,6 +6,10 @@ firmware hermetically: the `board_gen` core generator (from `boards.txt` /
 toolchains come from the `bazel_cc_hermetic` module
 (https://github.com/mantasindrasius/bazel-cc-hermetic); example workspaces
 under `examples/` test the rules against real cores and compilers.
+Assistant skills and commands live in `.agents/`, installed from https://github.com/mantasindrasius/skills
+(`<skills checkout>/install .` updates them; `.agents/skills.lock` records the version). Change a
+skill in that repo, never here.
+
 
 ## Toolchain
 

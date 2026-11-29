@@ -1,0 +1,33 @@
+# Installed by git@github.com:mantasindrasius/skills.git/install
+# commit db6b6957f9fa84515e47cd4541c1c1bef25cb9cc — re-run the install to update; do not edit the paths below
+commands/add-to-pr-stack.md
+commands/draft-pr.md
+commands/fix-pr-stack.md
+commands/fix-pr.md
+commands/follow-up-branch.md
+commands/green.md
+commands/merge-pr-stack.md
+commands/merge.md
+commands/next.md
+commands/plan-ft-dev.md
+commands/plan-pr-stack.md
+commands/plan-red.md
+commands/pr-stack-rebase.md
+commands/pr-wrap.md
+commands/pr.md
+commands/repoint.md
+commands/review-deferred-answers.md
+commands/split-pr-to-stack.md
+commands/squash-pr.md
+commands/update-context-docs.md
+commands/validate-changes.md
+commands/wrap-context-docs.md
+commands/yolo-pr-stack.md
+commands/yolo.md
+skills/behaviour-modifiers
+skills/cursor-subagent
+skills/deferred-work
+skills/planning
+skills/pr
+skills/pr-lifecycle
+skills/pr-stack
