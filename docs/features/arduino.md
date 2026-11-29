@@ -218,11 +218,10 @@ archive:
   time on air, the payload bytes landing in the FIFO).
 - **Reproducibility**: a library whose sources expand `__DATE__`/`__TIME__`
   embeds the wall-clock date unless the toolchain family redacts the macros.
-  The clang and gcc families redact by default; a family that does not (zig)
-  needs the redaction as the host target's `copts` — the same three
-  `-Wno-builtin-macro-redefined`/`-D__DATE__="redacted"` flags the
-  families carry — because zig's driver rejects the expansion outright in
-  `-c opt`.
+  Every family redacts by default — clang, gcc and zig alike — so a sketch
+  needs no consumer-side `copts` for it; zig's driver rejects the macros'
+  expansion outright in `-c opt` without the redaction, which is why the
+  zig family carries the same three flags.
 
 ### Firmware, flashing and OTA
 
