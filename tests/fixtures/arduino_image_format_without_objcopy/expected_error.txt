@@ -1,0 +1,1 @@
+needs an objcopy in the target's toolchain, and the 'zig' family provides none

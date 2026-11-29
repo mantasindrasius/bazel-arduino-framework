@@ -1,5 +1,6 @@
 load("@bazel_cc_hermetic//cc:defs.bzl", "cc_target_binary")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@bazel_cc_hermetic//arduino:defs.bzl", "arduino_project")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 CHECKS = "@bazel_cc_hermetic//tests/checks"
@@ -8,31 +9,38 @@ LINE = "arduino_stm32: hello from Nucleo-F411RE"
 
 exports_files(["core.BUILD"])
 
-# The sketch on the generated STM32duino core: the imageless wiring arduino_project
-# expands to for its _elf target (cc_binary + cc_target_binary). This board has no ESP
-# flash image — the macro's arduino_firmware assembles esptool images for esp32/esp8266
-# only, and upload is out of this PR's scope — so the sketch keeps the two targets the
-# tests exercise and skips the image, upload and OTA targets the macro would also
-# create.
-cc_binary(
-    name = "sketch_sketch",
+# The sketch on the generated STM32duino core, through arduino_project with a plain
+# flash image: `:sketch_sketch` (cc_binary), `:sketch_elf` (cc_target_binary on the
+# stm32f411 target) and `:sketch` (sketch.bin, objcopy from the target's toolchain).
+# SrcWrapper is the bundled library the core's own build pulls in (the platform's
+# prebuild hook writes a requiredLibraries.cpp that force-includes it).
+arduino_project(
+    name = "sketch",
     srcs = ["src/main.cpp"],
-    # SrcWrapper is the bundled library the core's own build pulls in (the platform's
-    # prebuild hook writes a requiredLibraries.cpp that force-includes it): the HAL and
-    # LL sources, the syscalls and the startup glue the core's symbols need at link
-    # time.
-    deps = [
-        "@stm32duino//:core",
-        "@stm32duino//:SrcWrapper",
-    ],
-    # The core's linkopts pass the linker scripts with $(execpath); a dep's linkopts
-    # cannot add link inputs, so the binary declares them.
-    additional_linker_inputs = ["@stm32duino//:ld_scripts"],
+    core = "@stm32duino//:core",
+    target = "stm32f411",
+    deps = ["@stm32duino//:SrcWrapper"],
+    image_format = "bin",
     target_compatible_with = [
         "@platforms//cpu:armv7e-mf",
         "@platforms//os:none",
     ],
-    tags = ["manual"],
+)
+
+# The flash image starts with the vector table: the initial stack pointer (in SRAM) and
+# the reset handler (a Thumb address in flash).
+sh_test(
+    name = "sketch_bin_test",
+    srcs = ["tests/bin_vectors.sh"],
+    args = [
+        "$(rootpath :sketch)",
+        "0x20000000",
+        "0x20020000",
+        "0x08000000",
+        "0x08080000",
+    ],
+    data = [":sketch"],
+    target_compatible_with = ["@platforms//os:linux"],
 )
 
 # The QEMU test's binary: the sketch with the QEMU-only clock override — QEMU's
@@ -55,12 +63,6 @@ cc_binary(
         "@platforms//os:none",
     ],
     tags = ["manual"],
-)
-
-cc_target_binary(
-    name = "sketch_elf",
-    binary = ":sketch_sketch",
-    target = "stm32f411",
 )
 
 cc_target_binary(

@@ -1,0 +1,12 @@
+# The zig family's toolchain has no objcopy role (zig strips via its own driver), so an
+# `image_format = "hex"` sketch on a zig target must fail at loading with the macro's
+# message, not with a missing-label error deep in the hub.
+load("@bazel_cc_hermetic//arduino:defs.bzl", "arduino_project")
+
+arduino_project(
+    name = "sketch",
+    srcs = ["src/main.cpp"],
+    core = "//:core",
+    target = "linux_x86_64",
+    image_format = "hex",
+)

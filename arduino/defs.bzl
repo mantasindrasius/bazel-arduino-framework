@@ -1,7 +1,7 @@
 """Public Arduino rules of bazel_cc_hermetic."""
 
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("//arduino:firmware.bzl", _arduino_firmware = "arduino_firmware", _arduino_ota = "arduino_ota", _arduino_project = "arduino_project", _arduino_upload = "arduino_upload")
+load("//arduino:firmware.bzl", _arduino_firmware = "arduino_firmware", _arduino_objcopy_image = "arduino_objcopy_image", _arduino_ota = "arduino_ota", _arduino_project = "arduino_project", _arduino_upload = "arduino_upload")
 
 visibility("public")
 
@@ -66,6 +66,7 @@ def arduino_library(name, deps = [], copts = [], defines = [], visibility = None
     )
 
 arduino_firmware = _arduino_firmware
+arduino_objcopy_image = _arduino_objcopy_image
 arduino_ota = _arduino_ota
 arduino_project = _arduino_project
 arduino_upload = _arduino_upload

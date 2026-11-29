@@ -1,5 +1,4 @@
-load("@bazel_cc_hermetic//cc:defs.bzl", "cc_target_binary")
-load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@bazel_cc_hermetic//arduino:defs.bzl", "arduino_project")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 CHECKS = "@bazel_cc_hermetic//tests/checks"
@@ -10,30 +9,33 @@ SOFTDEVICE_HEX = "@adafruit_nrf52//:bootloader/feather_nrf52840_express/feather_
 
 exports_files(["core.BUILD"])
 
-# The sketch on the generated Adafruit nRF52 core: the imageless wiring arduino_project
-# expands to for its _elf target (cc_binary + cc_target_binary). This board has no ESP
-# flash image — the macro's arduino_firmware assembles esptool images for esp32/esp8266
-# only, and the nRF52 image path (nrfutil DFU) is out of this PR's scope — so the sketch
-# keeps the two targets the tests exercise and skips the image, upload and OTA targets
-# the macro would also create.
-cc_binary(
-    name = "sketch_sketch",
+# The sketch on the generated Adafruit nRF52 core, through arduino_project with an Intel
+# HEX image: `:sketch_sketch` (cc_binary), `:sketch_elf` (cc_target_binary on the
+# nrf52840 target) and `:sketch` (sketch.hex, objcopy from the target's toolchain) — the
+# format nrfjprog and the UF2/DFU tools take.
+arduino_project(
+    name = "sketch",
     srcs = ["src/main.cpp"],
-    deps = ["@adafruit_nrf52//:core"],
-    # The core's linkopts pass the linker scripts with $(execpath); a dep's linkopts
-    # cannot add link inputs, so the binary declares them.
-    additional_linker_inputs = ["@adafruit_nrf52//:ld_scripts"],
+    core = "@adafruit_nrf52//:core",
+    target = "nrf52840",
+    image_format = "hex",
     target_compatible_with = [
         "@platforms//cpu:armv7e-mf",
         "@platforms//os:none",
     ],
-    tags = ["manual"],
 )
 
-cc_target_binary(
-    name = "sketch_elf",
-    binary = ":sketch_sketch",
-    target = "nrf52840",
+# The HEX image's first data record is the application's vector table, above the
+# SoftDevice S140.
+sh_test(
+    name = "sketch_hex_test",
+    srcs = ["tests/hex_start.sh"],
+    args = [
+        "$(rootpath :sketch)",
+        "0x00026000",
+    ],
+    data = [":sketch"],
+    target_compatible_with = ["@platforms//os:linux"],
 )
 
 sh_test(

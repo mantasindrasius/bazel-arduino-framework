@@ -9,10 +9,18 @@ Re-exported from //arduino:defs.bzl with:
     arduino_project = _arduino_project
 """
 
+load("@cc_toolchains//:targets.bzl", "FAMILIES_WITH_OBJCOPY", "TARGET_FAMILIES")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("//cc:defs.bzl", "cc_target_binary")
 
 CHIPS = ["esp32", "esp8266"]
+
+# The image formats objcopy writes: the objcopy output target of each, keyed
+# by the `image_format` name the macro takes.
+_OBJCOPY_TARGETS = {
+    "bin": "binary",
+    "hex": "ihex",
+}
 
 # The esptool offsets of the pieces of a classic ESP32 Arduino flash image, in the order the
 # merged image assembles them: the second-stage bootloader, the partition table, the OTA data
@@ -253,6 +261,46 @@ file is stored at the offsets elf2bin.py's add_crc writes it to.""",
     },
 )
 
+def _objcopy_image_impl(ctx):
+    """Runs the target toolchain's own objcopy over the sketch ELF."""
+    elf = _single_file(ctx, "binary")
+    out = ctx.actions.declare_file(ctx.label.name + "." + ctx.attr.format)
+    args = ctx.actions.args()
+    args.add("-O", _OBJCOPY_TARGETS[ctx.attr.format])
+    args.add(elf.path)
+    args.add(out.path)
+    ctx.actions.run(
+        inputs = [elf],
+        outputs = [out],
+        executable = ctx.attr.objcopy[DefaultInfo].files_to_run,
+        arguments = [args],
+        mnemonic = "ObjcopyImage",
+        progress_message = "objcopy -O %s: %s" % (ctx.attr.format, elf.short_path),
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+arduino_objcopy_image = rule(
+    implementation = _objcopy_image_impl,
+    doc = """Converts a sketch ELF into a plain image with the target toolchain's own objcopy.
+
+`format = "bin"` writes a raw flash image (`objcopy -O binary`): the loadable
+sections at their link addresses, back to back — for a Cortex-M sketch the
+vector table first, word 0 the initial stack pointer, word 1 the reset
+handler. `format = "hex"` writes an Intel HEX image (`objcopy -O ihex`), the
+format nrfjprog and the UF2/DFU tools take.
+
+`objcopy` must be the target toolchain's own tool — a `cc_tool` of the
+`@cc_toolchains` hub (`@cc_toolchains//:objcopy_<target>`), never a host
+objcopy. `arduino_project` wires it; only a direct caller of this rule spells
+the label.
+""",
+    attrs = {
+        "binary": attr.label(mandatory = True, allow_single_file = True, doc = "The sketch ELF (e.g. a cc_target_binary)."),
+        "format": attr.string(default = "bin", values = sorted(_OBJCOPY_TARGETS.keys()), doc = "bin: a raw flash image (objcopy -O binary); hex: an Intel HEX image (objcopy -O ihex)."),
+        "objcopy": attr.label(mandatory = True, executable = True, cfg = "exec", doc = "The target toolchain's own objcopy (a cc_tool of the @cc_toolchains hub, e.g. @cc_toolchains//:objcopy_stm32f411)."),
+    },
+)
+
 def _launcher(ctx, command_line):
     """The launcher script of a runnable rule: the tool plus its image, run from the runfiles.
 
@@ -368,22 +416,31 @@ def arduino_project(
         flash_mode = "dio",
         flash_freq = "40m",
         flash_size = "4MB",
+        image_format = "esp",
         **kwargs):
     """A sketch as one thin target: expands to plain, individually usable targets.
 
     - `<name>_sketch`: cc_binary of `srcs` + `core` + `deps` (any configuration)
     - `<name>_elf`: cc_target_binary(target = target) — the ELF built with that cc.target's toolchain
-    - `<name>`: arduino_firmware — the flashable image `<name>.bin` (esp32: merged, at 0x0)
+    - `<name>`: the image — arduino_firmware (esp32: merged, at 0x0) or arduino_objcopy_image,
+      by `image_format`
     - `<name>_app`: arduino_firmware(merge = False) — the app image alone
     - `<name>_upload`: arduino_upload of `<name>` (bazel run, serial)
     - `<name>_ota`: arduino_ota of `<name>_app` (bazel run, network)
 
+    The `_app`/`_upload`/`_ota` targets exist only for `image_format = "esp"`.
+
     The other keyword arguments go to the sketch's cc_binary (`tags` and `visibility` excepted:
     the sketch is tagged `manual` so a plain `//...` build never links it in the host
     configuration). `ld_scripts` defaults to the core's own `ld_scripts` filegroup — see
-    `_core_ld_scripts`. `eboot` is the esp8266 bootloader (the core's
+    `_core_ld_scripts`. `image_format` picks the image targets: `esp` (the esptool images
+    above, the default), `bin` / `hex` (`<name>` is objcopy output from the target's own
+    toolchain — a raw flash image for `bin`, an Intel HEX image for `hex`; no `_app`,
+    `_upload` or `_ota` targets), or `none` (only `_sketch` and `_elf`). `eboot` is the esp8266 bootloader (the core's
     bootloaders/eboot/eboot.elf), the esp32 rules ignore it.
     """
+    if image_format not in ("esp", "bin", "hex", "none"):
+        fail("arduino_project: unknown image_format %r; expected one of \"esp\", \"bin\", \"hex\", \"none\"" % image_format)
     tags = ["manual"] + list(kwargs.pop("tags", []))
     visibility = kwargs.pop("visibility", None)
     if ld_scripts == None:
@@ -403,38 +460,60 @@ def arduino_project(
         binary = ":" + name + "_sketch",
         target = target,
     )
-    arduino_firmware(
+    if image_format == "none":
+        return
+    if image_format == "esp":
+        arduino_firmware(
+            name = name,
+            binary = ":" + name + "_elf",
+            chip = chip,
+            bootloader = bootloader,
+            partitions_csv = partitions_csv,
+            boot_app0 = boot_app0,
+            eboot = eboot,
+            flash_mode = flash_mode,
+            flash_freq = flash_freq,
+            flash_size = flash_size,
+            visibility = visibility,
+        )
+        arduino_firmware(
+            name = name + "_app",
+            binary = ":" + name + "_elf",
+            chip = chip,
+            eboot = eboot,
+            flash_mode = flash_mode,
+            flash_freq = flash_freq,
+            flash_size = flash_size,
+            merge = False,
+            visibility = visibility,
+        )
+        arduino_upload(
+            name = name + "_upload",
+            firmware = ":" + name,
+            chip = chip,
+            visibility = visibility,
+        )
+        arduino_ota(
+            name = name + "_ota",
+            firmware = ":" + name + "_app",
+            visibility = visibility,
+        )
+        return
+    if target not in TARGET_FAMILIES:
+        fail("arduino_project: unknown cc.target '%s'; the workspace declares: %s" % (
+            target,
+            ", ".join(sorted(TARGET_FAMILIES.keys())) or "none",
+        ))
+    family = TARGET_FAMILIES[target]
+    if family not in FAMILIES_WITH_OBJCOPY:
+        fail("arduino_project: image_format = %r needs an objcopy in the target's toolchain, and the '%s' family provides none" % (
+            image_format,
+            family,
+        ))
+    arduino_objcopy_image(
         name = name,
         binary = ":" + name + "_elf",
-        chip = chip,
-        bootloader = bootloader,
-        partitions_csv = partitions_csv,
-        boot_app0 = boot_app0,
-        eboot = eboot,
-        flash_mode = flash_mode,
-        flash_freq = flash_freq,
-        flash_size = flash_size,
-        visibility = visibility,
-    )
-    arduino_firmware(
-        name = name + "_app",
-        binary = ":" + name + "_elf",
-        chip = chip,
-        eboot = eboot,
-        flash_mode = flash_mode,
-        flash_freq = flash_freq,
-        flash_size = flash_size,
-        merge = False,
-        visibility = visibility,
-    )
-    arduino_upload(
-        name = name + "_upload",
-        firmware = ":" + name,
-        chip = chip,
-        visibility = visibility,
-    )
-    arduino_ota(
-        name = name + "_ota",
-        firmware = ":" + name + "_app",
+        format = image_format,
+        objcopy = Label("@cc_toolchains//:objcopy_" + target),
         visibility = visibility,
     )

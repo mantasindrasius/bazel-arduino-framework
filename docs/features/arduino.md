@@ -21,9 +21,11 @@ label pinned at its commit — the generated BUILD declares `:core_headers`,
 the core's headers-only view, for the mapped library to compile against.
 `arduino_library` wraps a third-party library as a
 `cc_library` following the Arduino library layout. `arduino_firmware` turns a
-sketch ELF into a flashable image with a hermetic esptool, and the thin
-`arduino_project` macro gives a sketch one target that expands to the ELF, the
-image and runnable serial-upload and OTA targets. The generation is a tool
+sketch ELF into a flashable image with a hermetic esptool, `arduino_objcopy_image`
+writes a plain bin/hex image with the target toolchain's own objcopy, and the
+thin `arduino_project` macro gives a sketch one target that expands to the ELF,
+the image (`image_format`: esptool, plain bin/hex, or none) and runnable
+serial-upload and OTA targets for the esptool format. The generation is a tool
 the developer runs, not a repository rule: its output is reviewed and checked
 in, so builds never parse Arduino files.
 
@@ -253,17 +255,39 @@ archive:
   [--port 3232] [--password <p>]` uploads the app image over the network
   (espota protocol; the client is the Go tool `//arduino/ota/cmd/arduino_ota`,
   not `espota.py` — no Python on any host).
+- `arduino_objcopy_image(name, binary, format = "bin", objcopy)` — converts a
+  sketch ELF into a plain image with the **target toolchain's own objcopy**
+  (never a host objcopy): `format = "bin"` is `objcopy -O binary` (a raw
+  flash image: the loadable sections at their link addresses — for a
+  Cortex-M sketch the vector table first, word 0 the initial stack pointer,
+  word 1 the reset handler), `format = "hex"` is `objcopy -O ihex` (an
+  Intel HEX image, the format nrfjprog and the UF2/DFU tools take).
+  `objcopy` is a `cc_tool` of the `@cc_toolchains` hub —
+  `@cc_toolchains//:objcopy_<target>`, the per-target alias the hub
+  generates (see [Toolchains](toolchains.md)); only a direct caller of the
+  rule spells the label, `arduino_project` wires it.
 - `arduino_project(name, srcs, target, core, chip = "esp32", deps, copts,
   ld_scripts, bootloader, partitions_csv, boot_app0, eboot, flash_mode,
-  flash_freq, flash_size, …)` — a sketch as one thin target. It expands to
-  plain, individually usable targets:
+  flash_freq, flash_size, image_format = "esp", …)` — a sketch as one thin
+  target. It expands to plain, individually usable targets:
   - `<name>_sketch`: `cc_binary` of `srcs` + `core` + `deps` (any configuration)
   - `<name>_elf`: `cc_target_binary(target = target)` — the ELF built with
     that `cc.target`'s toolchain
-  - `<name>`: `arduino_firmware` — the flashable image `<name>.bin`
+  - `<name>`: the image, by `image_format` — `arduino_firmware` (the
+    flashable image `<name>.bin`) for `"esp"`, or `arduino_objcopy_image`
+    (`<name>.bin` raw, or `<name>.hex`) for `"bin"` / `"hex"`
   - `<name>_app`: `arduino_firmware(merge = False)` — the app image alone
   - `<name>_upload`: `arduino_upload` of `<name>` (serial)
   - `<name>_ota`: `arduino_ota` of `<name>_app` (network)
+
+  `image_format` picks the image targets: `"esp"` (the esptool images
+  above, the default — today's behaviour, and the only format with
+  `_app`/`_upload`/`_ota` targets), `"bin"` / `"hex"` (objcopy output from
+  the target's own toolchain; no `_app`, `_upload` or `_ota` targets —
+  serial upload of a raw image is out of scope), or `"none"` (only
+  `_sketch` and `_elf`). An `image_format` that needs an objcopy on a
+  target whose compiler family has none (zig) fails at loading with a
+  message that names the family.
 
   The other keyword arguments go to the sketch's `cc_binary`. `ld_scripts`
   defaults to the core's own `ld_scripts` filegroup (a core's `linkopts` pass
@@ -450,28 +474,23 @@ upper-cased; the `--tool` mappings carry the CMSIS packs' and the core's
 the release archive ships empty) as deps on their labels.
 
 ```starlark
-# BUILD.bazel — the sketch as the imageless wiring arduino_project expands to for
-# its _elf target (this board has no ESP flash image; the macro's arduino_firmware
-# assembles esptool images for esp32/esp8266 only):
-cc_binary(
-    name = "sketch_sketch",
+# BUILD.bazel — the sketch as one thin target, with a raw flash image from
+# the target's own toolchain (SrcWrapper is the bundled library the core's
+# build pulls in):
+arduino_project(
+    name = "sketch",
     srcs = ["src/main.cpp"],
-    deps = [
-        "@stm32duino//:core",
-        "@stm32duino//:SrcWrapper",  # the bundled library the core's build pulls in
-    ],
-    additional_linker_inputs = ["@stm32duino//:ld_scripts"],
+    core = "@stm32duino//:core",
+    target = "stm32f411",
+    deps = ["@stm32duino//:SrcWrapper"],
+    image_format = "bin",
     target_compatible_with = [
         "@platforms//cpu:armv7e-mf",
         "@platforms//os:none",
     ],
 )
-
-cc_target_binary(
-    name = "sketch_elf",
-    binary = ":sketch_sketch",
-    target = "stm32f411",
-)
+# bazel build :sketch → sketch.bin (objcopy -O binary; word 0 the initial
+# stack pointer, word 1 the reset handler)
 ```
 
 A fourth worked example lives in
@@ -510,26 +529,20 @@ INCLUDE'd linker scripts (the `-T` script `nrf52840_s140_v6.ld` INCLUDEs
 the link `-L`s and takes the `-T` script out of.
 
 ```starlark
-# BUILD.bazel — the sketch as the imageless wiring arduino_project expands to
-# for its _elf target (the macro's arduino_firmware assembles esptool images
-# for esp32/esp8266 only; the nRF52 image path — nrfutil DFU — is out of
-# scope, see docs/todo/2026-11-28-arduino-project-esp-image-only.md):
-cc_binary(
-    name = "sketch_sketch",
+# BUILD.bazel — the sketch as one thin target, with an Intel HEX image from
+# the target's own toolchain (the format nrfjprog and the UF2/DFU tools take):
+arduino_project(
+    name = "sketch",
     srcs = ["src/main.cpp"],
-    deps = ["@adafruit_nrf52//:core"],
-    additional_linker_inputs = ["@adafruit_nrf52//:ld_scripts"],
+    core = "@adafruit_nrf52//:core",
+    target = "nrf52840",
+    image_format = "hex",
     target_compatible_with = [
         "@platforms//cpu:armv7e-mf",
         "@platforms//os:none",
     ],
 )
-
-cc_target_binary(
-    name = "sketch_elf",
-    binary = ":sketch_sketch",
-    target = "nrf52840",
-)
+# bazel build :sketch → sketch.hex (objcopy -O ihex)
 ```
 
 A fifth worked example lives in
@@ -654,6 +667,10 @@ exercised — Renode has no USB device model.
   `netduinoplus2` prints the sketch's line on USART2 (serial index 1).
 - ✅ **Completed**: `examples/arduino_stm32//:sketch_renode_uart_test` —
   Renode's `stm32f412` prints the sketch's line on `usart2`.
+- ✅ **Completed**: `examples/arduino_stm32//:sketch_bin_test` — the
+  `image_format = "bin"` image `sketch.bin` starts with a valid Cortex-M
+  vector table: word 0 the initial stack pointer inside SRAM, word 1 an odd
+  (Thumb) reset handler inside flash.
 - ✅ **Completed**: `//arduino:board_gen_submodule_test` — the submodule
   mapping maps an empty-in-the-archive submodule directory before the
   existence check, the generated BUILD declares `:core_headers` for the
@@ -675,6 +692,15 @@ exercised — Renode has no USB device model.
 - ✅ **Completed**: `examples/arduino_nrf52//:sketch_renode_uart_test` —
   Renode's `nrf52840` prints the sketch's line on `uart0`, with the core's
   bootloader+SoftDevice hex loaded before the app ELF.
+- ✅ **Completed**: `examples/arduino_nrf52//:sketch_hex_test` — the
+  `image_format = "hex"` image `sketch.hex` is well-formed Intel HEX whose
+  first data record addresses the application start above the SoftDevice
+  (0x00026000).
+- ✅ **Completed**:
+  `tests/fixtures/arduino_image_format_without_objcopy` — an
+  `image_format = "hex"` sketch on a zig-family target fails at loading
+  with a message that names the family (the zig toolchain has no objcopy
+  role).
 
 ### Hermeticity
 
@@ -698,13 +724,9 @@ exercised — Renode has no USB device model.
   toolchains and memory-type handling).
 - The ESP8266 support is `nodemcuv2`-style boards only (one variant, one
   flash-size menu option tested).
-- `arduino_project` cannot express a board without an ESP flash image (its
-  `arduino_firmware` assembles esptool images for esp32/esp8266 only):
-  non-ESP examples — `examples/arduino_stm32`, `examples/arduino_nrf52` —
-  write the imageless wiring the macro itself expands to for its `_elf`
-  target. When a PR owning `arduino/firmware.bzl` adds a non-esptool image
-  mode, the examples go back to a single `arduino_project` call
-  (`docs/todo/2026-11-28-arduino-project-esp-image-only.md`).
+- Non-ESP boards get an image, not a flash path: `image_format = "bin"` /
+  `"hex"` / `"none"` create no `_upload` or `_ota` targets — serial upload
+  of a raw image and the nRF52 DFU path are out of scope.
 - `examples/arduino_nrf52` runs on Linux only (Renode, which publishes no
   macOS build) and stops at `Serial1` (UARTE0): the TinyUSB USB-CDC `Serial`
   path needs a USB device model the emulator lacks. The `Adafruit_nRFCrypto`
