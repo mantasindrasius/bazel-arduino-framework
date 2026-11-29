@@ -225,7 +225,7 @@ Two consumer requirements follow:
   incompatible with it and its dependents are skipped; add the value to the
   platform's `constraint_values`, or use the hub's
   `@cc_toolchains//:<target>` platform (see
-  [Selecting a toolchain by name](toolchains.md#selecting-a-toolchain-by-name)).
+  [Selecting a toolchain by name](https://github.com/mantasindrasius/bazel-cc-hermetic/blob/main/docs/features/toolchains.md#selecting-a-toolchain-by-name)).
 
 ### The rule
 
@@ -344,7 +344,7 @@ archive:
   Intel HEX image, the format nrfjprog and the UF2/DFU tools take).
   `objcopy` is a `cc_tool` of the `@cc_toolchains` hub —
   `@cc_toolchains//:objcopy_<target>`, the per-target alias the hub
-  generates (see [Toolchains](toolchains.md)); only a direct caller of the
+  generates (see [Toolchains](https://github.com/mantasindrasius/bazel-cc-hermetic/blob/main/docs/features/toolchains.md)); only a direct caller of the
   rule spells the label, `arduino_project` wires it.
 - `arduino_project(name, srcs, target, core, chip = "esp32", deps, copts,
   ld_scripts, bootloader, partitions_csv, boot_app0, eboot, flash_mode,
@@ -384,7 +384,7 @@ selected by the exec platform; a host downloads only its own archive.
 
 ### Module dependencies this feature adds
 
-`rules_go` and `gazelle` are public `bazel_dep`s of `bazel_cc_hermetic`;
+`rules_go` and `gazelle` are public `bazel_dep`s of `bazel_arduino_framework`;
 `go_deps` pulls the two Arduino Go modules (pinned in `go.sum`).
 
 ## Integration Example
@@ -686,11 +686,12 @@ exercised — Renode has no USB device model.
 - ✅ **Completed**: `examples/arduino_esp32//:project_targets_test` —
   `arduino_project` creates `<name>`, `<name>_elf`, `<name>_app`,
   `<name>_upload`, `<name>_ota`, and the upload/OTA launchers are executable.
-- ✅ **Completed**: `examples/multi_toolchain//:shared_esp32_elf_test` /
-  `shared_esp32_links_shared_test` / `shared_esp32_image_test` — the ESP32
-  sketch built through `arduino_project` links the workspace's shared
-  `//lib:shared` (Xtensa ELF, the library's report string in the ELF, a valid
-  image at 0x10000).
+- ✅ **Completed**: the `multi_toolchain` example of
+  [bazel_cc_hermetic](https://github.com/mantasindrasius/bazel-cc-hermetic)
+  (`shared_esp32_elf_test` / `shared_esp32_links_shared_test` /
+  `shared_esp32_image_test`) — the ESP32 sketch built through
+  `arduino_project` links the workspace's shared `//lib:shared` (Xtensa ELF,
+  the library's report string in the ELF, a valid image at 0x10000).
 - ✅ **Completed**: `examples/arduino_esp32_2x//:sketch_elf_machine_test` —
   the 2.0.14 sketch ELF is Xtensa.
 - ✅ **Completed**: `examples/arduino_esp32_2x//:sketch_elf_test` — the ELF's
