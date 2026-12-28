@@ -1,4 +1,4 @@
-load("@bazel_arduino_framework//arduino:defs.bzl", "arduino_project")
+load("@bazel_arduino_framework//arduino:defs.bzl", "arduino_project", "arduino_upload", "arduino_upload_monitor")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 CHECKS = "@bazel_cc_hermetic//tests/checks"
@@ -36,6 +36,37 @@ sh_test(
     data = [
         ":sketch_monitor",
         ":sketch_upload_monitor",
+    ],
+)
+
+# The opt-in 1200-bps touch (native-USB boards, e.g. an ESP32-S2 Lolin S2 Mini, which esptool
+# cannot reset through DTR/RTS). Here only to check the launchers: no board is needed.
+arduino_upload(
+    name = "sketch_touch_upload",
+    chip = "esp32s3",
+    firmware = ":sketch",
+    touch_1200bps = True,
+)
+
+arduino_upload_monitor(
+    name = "sketch_touch_upload_monitor",
+    chip = "esp32s3",
+    firmware = ":sketch",
+    touch_1200bps = True,
+)
+
+sh_test(
+    name = "touch_launchers_test",
+    srcs = ["tests/touch_launchers.sh"],
+    args = [
+        "$(rootpath :sketch_upload)",
+        "$(rootpath :sketch_touch_upload)",
+        "$(rootpath :sketch_touch_upload_monitor)",
+    ],
+    data = [
+        ":sketch_touch_upload",
+        ":sketch_touch_upload_monitor",
+        ":sketch_upload",
     ],
 )
 
