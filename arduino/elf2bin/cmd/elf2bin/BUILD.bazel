@@ -3,6 +3,7 @@ load("@rules_go//go:def.bzl", "go_binary")
 go_binary(
     name = "elf2bin",
     srcs = ["main.go"],
+    pure = "on",  # no cgo: the hermetic zig cc on a macOS exec platform has no sysroot to link it
     visibility = ["//arduino:__subpackages__"],
     deps = ["//arduino/elf2bin"],
 )
