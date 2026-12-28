@@ -311,9 +311,10 @@ archive:
   flash_size = "4MB", merge = True)` — turns a sketch ELF
   (`binary`, e.g. a `cc_target_binary`) into the flashable image
   `<name>.bin`:
-  - **esp32**: `esptool elf2image --chip esp32` writes the app image, then
-    `esptool merge-bin` assembles the classic flash image — the bootloader at
-    0x1000, the partition table built from `partitions_csv` by the Go
+  - **esp32** / **esp32s3** (the `chip`; any other value is rejected by the
+    attr): `esptool elf2image --chip <chip>` writes the app image, then
+    `esptool merge-bin --chip <chip>` assembles the flash image — the
+    bootloader at 0x1000 on `esp32` and at 0x0 on `esp32s3`, the partition table built from `partitions_csv` by the Go
     `gen_esp32part` at 0x8000, `boot_app0` at 0xe000 and the app at 0x10000.
     `merge = False` yields the app image alone (what OTA sends).
   - **bootloader**: a 1.x core ships it already converted (a `.bin`, passed
@@ -329,8 +330,8 @@ archive:
     offset), and the eboot CRC over the whole file.
 - `arduino_upload(name, firmware, chip = "esp32", offset = "0x0")` —
   `bazel run :<name> -- --port <device> [--baud <n>]` flashes the image over
-  serial with the hermetic esptool (`offset` is 0x0 for a merged esp32 image
-  or an esp8266 image). Extra arguments go to esptool.
+  serial with the hermetic esptool, passing `--chip <chip>` (`offset` is 0x0
+  for a merged esp32 / esp32s3 image or an esp8266 image). Extra arguments go to esptool.
 - `arduino_ota(name, firmware)` — `bazel run :<name> -- --host <ip>
   [--port 3232] [--password <p>]` uploads the app image over the network
   (espota protocol; the client is the Go tool `//arduino/ota/cmd/arduino_ota`,
@@ -444,6 +445,15 @@ arduino_project(
 A worked example lives in [`examples/arduino_esp32`](../../examples/arduino_esp32):
 its `esp32_core.generated.BUILD` is checked in and an `sh_test` fails when it
 drifts from what the tool would write today.
+
+An ESP32-S3 board (the Heltec WiFi LoRa 32 V3, say) is the same shape with
+`chip = "esp32s3"` on `arduino_project`: the bootloader lands at 0x0 of the
+merged image, `--chip esp32s3` goes to every esptool call (app image,
+bootloader image, merge, upload), and the toolchain is Espressif's
+`xtensa-esp32s3-elf`. See [`examples/arduino_esp32s3`](../../examples/arduino_esp32s3):
+`board_gen --board heltec_wifi_lora_32_V3 --cc-target esp32s3` wrote its
+checked-in `core.BUILD`, the flash parameters are the board's (`dio`, `80m`,
+`8MB`, `default_8MB.csv`) and the bootloader is `bootloader_qio_80m.elf`.
 
 The same shape works on arduino-esp32 2.0.14, whose 2.x layout keeps its
 flags inline in `platform.txt` (`.esp32` chip keys) and ships its bootloader

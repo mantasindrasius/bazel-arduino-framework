@@ -22,8 +22,11 @@ go_library(
 )
 
 load(":arduino_library_test.bzl", "arduino_library_test")
+load(":firmware_test.bzl", "firmware_test")
 
 arduino_library_test(name = "arduino_library_test")
+
+firmware_test(name = "firmware_test")
 
 _TESTDATA = glob(["testdata/**"])
 

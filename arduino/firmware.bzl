@@ -14,7 +14,18 @@ load("@cc_toolchains//:targets.bzl", "FAMILIES_WITH_OBJCOPY", "TARGET_FAMILIES")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("//arduino:sketch.bzl", "arduino_sketch")
 
-CHIPS = ["esp32", "esp8266"]
+CHIPS = ["esp32", "esp32s3", "esp8266"]
+
+# The esp32 family: the chips whose images are laid out like a classic ESP32 Arduino flash
+# image (esptool `--chip` takes the name as is).
+_ESP32_FAMILY = ["esp32", "esp32s3"]
+
+# Where the second-stage bootloader sits in the merged image, by chip: 0x1000 on a classic ESP32,
+# 0x0 on an ESP32-S3 (esptool's own flash offsets for the chips).
+_BOOTLOADER_OFFSETS = {
+    "esp32": "0x1000",
+    "esp32s3": "0x0",
+}
 
 # The image formats objcopy writes: the objcopy output target of each, keyed
 # by the `image_format` name the macro takes.
@@ -23,15 +34,20 @@ _OBJCOPY_TARGETS = {
     "hex": "ihex",
 }
 
-# The esptool offsets of the pieces of a classic ESP32 Arduino flash image, in the order the
-# merged image assembles them: the second-stage bootloader, the partition table, the OTA data
-# (boot_app0) and the application.
-_ESP32_OFFSETS = [
-    ("0x1000", "bootloader"),
-    ("0x8000", "partitions"),
-    ("0xe000", "boot_app0"),
-    ("0x10000", "app"),
-]
+def esp32_offsets(chip):
+    """The esptool offsets of the pieces of an ESP32-family Arduino flash image.
+
+    In the order the merged image assembles them: the second-stage bootloader (at the chip's
+    bootloader offset), the partition table, the OTA data (boot_app0) and the application.
+    """
+    if chip not in _BOOTLOADER_OFFSETS:
+        fail("unknown esp32-family chip %r; expected one of %s" % (chip, sorted(_BOOTLOADER_OFFSETS)))
+    return [
+        (_BOOTLOADER_OFFSETS[chip], "bootloader"),
+        ("0x8000", "partitions"),
+        ("0xe000", "boot_app0"),
+        ("0x10000", "app"),
+    ]
 
 def _single_file(ctx, attr_name):
     """The one file the attr's target provides: the ELF or image the rule consumes."""
@@ -64,7 +80,7 @@ def _elf2image(ctx, esptool, chip, elf, outputs):
     files are moved to the names the rule declares (one output for an all-RAM ELF like eboot,
     two when the IROM data is kept out of the RAM image).
     """
-    if chip == "esp32":
+    if chip in _ESP32_FAMILY:
         args = [
             "--chip",
             chip,
@@ -151,20 +167,22 @@ mode/frequency/size — exactly the hook's invocation.
     return image
 
 def _firmware_esp32(ctx, elf):
-    """The ESP32 image: esptool elf2image, then the merged classic flash image."""
+    """The ESP32-family image: esptool elf2image, then the merged flash image for the chip."""
+    chip = ctx.attr.chip
+    offsets = esp32_offsets(chip)
     esptool = ctx.executable._esptool
 
     if not ctx.attr.merge:
         app = ctx.actions.declare_file(ctx.label.name + ".bin")
-        _elf2image(ctx, esptool, "esp32", elf, [app])
+        _elf2image(ctx, esptool, chip, elf, [app])
         return app
 
     app = ctx.actions.declare_file(ctx.label.name + "_app_raw.bin")
-    _elf2image(ctx, esptool, "esp32", elf, [app])
+    _elf2image(ctx, esptool, chip, elf, [app])
 
-    partitions = _required_file(ctx, "partitions_csv", "esp32")
-    bootloader = _required_file(ctx, "bootloader", "esp32")
-    boot_app0 = _required_file(ctx, "boot_app0", "esp32")
+    partitions = _required_file(ctx, "partitions_csv", chip)
+    bootloader = _required_file(ctx, "bootloader", chip)
+    boot_app0 = _required_file(ctx, "boot_app0", chip)
     partitions_bin = ctx.actions.declare_file(ctx.label.name + "_partitions.bin")
     ctx.actions.run(
         inputs = [partitions],
@@ -177,7 +195,7 @@ def _firmware_esp32(ctx, elf):
 
     merged = ctx.actions.declare_file(ctx.label.name + ".bin")
     args = ctx.actions.args()
-    args.add("--chip", "esp32")
+    args.add("--chip", chip)
     args.add("merge-bin")
     args.add("--output", merged.path)
     _esptool_flash_args(args, ctx.attr.flash_mode, ctx.attr.flash_freq, ctx.attr.flash_size)
@@ -185,7 +203,7 @@ def _firmware_esp32(ctx, elf):
         "bootloader": _bootloader_image(ctx, bootloader),
         "boot_app0": boot_app0,
     }
-    for offset, attr in _ESP32_OFFSETS:
+    for offset, attr in offsets:
         if attr == "app":
             args.add(offset, app.path)
         elif attr == "partitions":
@@ -239,7 +257,7 @@ def _firmware_esp8266(ctx, elf):
 
 def _arduino_firmware_impl(ctx):
     elf = _single_file(ctx, "binary")
-    if ctx.attr.chip == "esp32":
+    if ctx.attr.chip in _ESP32_FAMILY:
         out = _firmware_esp32(ctx, elf)
     else:
         out = _firmware_esp8266(ctx, elf)
@@ -249,8 +267,8 @@ arduino_firmware = rule(
     implementation = _arduino_firmware_impl,
     doc = """Turns a sketch ELF into a flashable image `<name>.bin`.
 
-esp32: `esptool elf2image --chip esp32` → app image, then `esptool merge-bin` with the
-bootloader (0x1000), the partition table built from `partitions_csv` by the Go gen_esp32part
+esp32 / esp32s3 (`chip`): `esptool elf2image --chip <chip>` → app image, then `esptool merge-bin`
+with the bootloader (0x1000 on esp32, 0x0 on esp32s3), the partition table built from `partitions_csv` by the Go gen_esp32part
 (0x8000), `boot_app0` (0xe000) and the app (0x10000).
 
 esp8266: no Python — the core's tools/elf2bin.py is NOT used. The image is assembled with the
@@ -261,7 +279,7 @@ Arduino sketch, so the segment's data sits at file offset 0x1010); the eboot CRC
 file is stored at the offsets elf2bin.py's add_crc writes it to.""",
     attrs = {
         "binary": attr.label(mandatory = True, allow_single_file = True, doc = "The sketch ELF (e.g. a cc_target_binary)."),
-        "chip": attr.string(default = "esp32", values = CHIPS),
+        "chip": attr.string(default = "esp32", values = CHIPS, doc = "The target chip: esp32 (default), esp32s3 or esp8266; esptool --chip and the merged-image offsets follow it."),
         "bootloader": attr.label(allow_single_file = True, doc = "esp32: the core's bootloader .bin for the flash mode/frequency, or the ELF a 2.x core ships (converted with esptool elf2image)."),
         "partitions_csv": attr.label(allow_single_file = True, doc = "esp32: the partition table CSV (e.g. tools/partitions/default.csv)."),
         "eboot": attr.label(allow_single_file = True, doc = "esp8266: the core's bootloaders/eboot/eboot.elf, placed at 0x0."),
