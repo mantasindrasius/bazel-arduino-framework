@@ -1,0 +1,131 @@
+load("@bazel_arduino_framework//arduino:defs.bzl", "arduino_project")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+CHECKS = "@bazel_cc_hermetic//tests/checks"
+
+exports_files(["core.BUILD"])
+
+# A Lolin S2 Mini (ESP32-S2) sketch: chip = "esp32s2" puts the bootloader at 0x1000 of the
+# merged image and passes --chip esp32s2 to esptool. The flash parameters are the board's
+# (boards.txt: flash_mode=dio, flash_freq=80m, flash_size=4MB, partitions=default); the
+# bootloader is the matching prebuilt ELF (build.boot=qio, build.boot_freq=80m).
+arduino_project(
+    name = "sketch",
+    srcs = ["src/main.cpp"],
+    boot_app0 = "@esp32_core//:tools/partitions/boot_app0.bin",
+    bootloader = "@esp32_core//:tools/sdk/esp32s2/bin/bootloader_qio_80m.elf",
+    chip = "esp32s2",
+    core = "@esp32_core//:core",
+    flash_freq = "80m",
+    flash_mode = "dio",
+    flash_size = "4MB",
+    partitions_csv = "@esp32_core//:tools/partitions/default.csv",
+    target = "esp32s2",
+    upload_touch_1200bps = True,
+)
+
+# arduino_project also made the serial monitor targets: :sketch_monitor and :sketch_upload_monitor
+# (next to :sketch_upload and :sketch_ota). They need a board, so the test only runs them without
+# --port, where they print their usage and exit 2.
+sh_test(
+    name = "monitor_launchers_test",
+    srcs = ["tests/monitor_launchers.sh"],
+    args = [
+        "$(rootpath :sketch_monitor)",
+        "$(rootpath :sketch_upload_monitor)",
+    ],
+    data = [
+        ":sketch_monitor",
+        ":sketch_upload_monitor",
+    ],
+)
+
+# Xtensa (EM_XTENSA = 94).
+sh_test(
+    name = "sketch_elf_machine_test",
+    srcs = [CHECKS + ":elf_machine.sh"],
+    args = [
+        "$(rootpath :sketch_elf)",
+        "94",
+    ],
+    data = [":sketch_elf"],
+)
+
+sh_test(
+    name = "sketch_elf_test",
+    srcs = ["tests/elf_symbols.sh"],
+    args = [
+        "$(rootpath :sketch_elf)",
+        "_Z5setupv",
+        "_Z4loopv",
+    ],
+    data = [":sketch_elf"],
+)
+
+# The app image: an ESP32-S2 image (chip id 2 in the extended header) with a valid structure and checksum.
+# esp_image.sh has no esp32s2 chip name: the layout is the ESP32 one, which tests/esp32s2_image.sh passes it.
+sh_test(
+    name = "firmware_app_image_test",
+    srcs = ["tests/esp32s2_image.sh"],
+    args = [
+        "$(rootpath %s:esp_image.sh)" % CHECKS,
+        "$(rootpath :sketch_app)",
+        "0x0",
+    ],
+    data = [
+        ":sketch_app",
+        CHECKS + ":esp_image.sh",
+    ],
+)
+
+# The merged image: bootloader at 0x1000 (ESP32-S2), partitions at 0x8000, the app at 0x10000.
+sh_test(
+    name = "firmware_merged_image_test",
+    srcs = ["tests/esp32s2_image.sh"],
+    args = [
+        "$(rootpath %s:esp_image.sh)" % CHECKS,
+        "$(rootpath :sketch)",
+        "0x1000",
+        "--partitions",
+        "0x8000",
+        "0x10000",
+    ],
+    data = [
+        ":sketch",
+        CHECKS + ":esp_image.sh",
+    ],
+)
+
+# The checked-in core.BUILD is what board_gen writes for the recorded arguments.
+sh_test(
+    name = "generated_core_up_to_date_test",
+    srcs = ["tests/core_up_to_date.sh"],
+    args = [
+        "$(rootpath @bazel_arduino_framework//arduino:board_gen)",
+        "$(rootpath :core.BUILD)",
+        "$(rootpath @esp32_core//:platform.txt)",
+        "--board",
+        "lolin_s2_mini",
+        "--menu",
+        "CDCOnBoot=default",
+        "--menu",
+        "MSCOnBoot=default",
+        "--menu",
+        "DFUOnBoot=default",
+        "--menu",
+        "PartitionScheme=default",
+        "--menu",
+        "DebugLevel=none",
+        "--menu",
+        "EraseFlash=none",
+        "--cc-target",
+        "esp32s2",
+    ],
+    data = [
+        ":core.BUILD",
+        "@bazel_arduino_framework//arduino:board_gen",
+        "@esp32_core//:boards.txt",
+        "@esp32_core//:core_dir",
+        "@esp32_core//:platform.txt",
+    ],
+)

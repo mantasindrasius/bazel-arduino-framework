@@ -16,16 +16,17 @@ load("@cc_toolchains//:targets.bzl", "FAMILIES_WITH_OBJCOPY", "TARGET_FAMILIES")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("//arduino:sketch.bzl", "arduino_sketch")
 
-CHIPS = ["esp32", "esp32s3", "esp8266"]
+CHIPS = ["esp32", "esp32s2", "esp32s3", "esp8266"]
 
 # The esp32 family: the chips whose images are laid out like a classic ESP32 Arduino flash
 # image (esptool `--chip` takes the name as is).
-_ESP32_FAMILY = ["esp32", "esp32s3"]
+_ESP32_FAMILY = ["esp32", "esp32s2", "esp32s3"]
 
 # Where the second-stage bootloader sits in the merged image, by chip: 0x1000 on a classic ESP32,
-# 0x0 on an ESP32-S3 (esptool's own flash offsets for the chips).
+# 0x1000 on an ESP32-S2, 0x0 on an ESP32-S3 (esptool's own flash offsets for the chips).
 _BOOTLOADER_OFFSETS = {
     "esp32": "0x1000",
+    "esp32s2": "0x1000",
     "esp32s3": "0x0",
 }
 
@@ -269,8 +270,8 @@ arduino_firmware = rule(
     implementation = _arduino_firmware_impl,
     doc = """Turns a sketch ELF into a flashable image `<name>.bin`.
 
-esp32 / esp32s3 (`chip`): `esptool elf2image --chip <chip>` → app image, then `esptool merge-bin`
-with the bootloader (0x1000 on esp32, 0x0 on esp32s3), the partition table built from `partitions_csv` by the Go gen_esp32part
+esp32 / esp32s2 / esp32s3 (`chip`): `esptool elf2image --chip <chip>` → app image, then `esptool merge-bin`
+with the bootloader (0x1000 on esp32 and esp32s2, 0x0 on esp32s3), the partition table built from `partitions_csv` by the Go gen_esp32part
 (0x8000), `boot_app0` (0xe000) and the app (0x10000).
 
 esp8266: no Python — the core's tools/elf2bin.py is NOT used. The image is assembled with the
@@ -281,7 +282,7 @@ Arduino sketch, so the segment's data sits at file offset 0x1010); the eboot CRC
 file is stored at the offsets elf2bin.py's add_crc writes it to.""",
     attrs = {
         "binary": attr.label(mandatory = True, allow_single_file = True, doc = "The sketch ELF (e.g. a cc_target_binary)."),
-        "chip": attr.string(default = "esp32", values = CHIPS, doc = "The target chip: esp32 (default), esp32s3 or esp8266; esptool --chip and the merged-image offsets follow it."),
+        "chip": attr.string(default = "esp32", values = CHIPS, doc = "The target chip: esp32 (default), esp32s2, esp32s3 or esp8266; esptool --chip and the merged-image offsets follow it."),
         "bootloader": attr.label(allow_single_file = True, doc = "esp32: the core's bootloader .bin for the flash mode/frequency, or the ELF a 2.x core ships (converted with esptool elf2image)."),
         "partitions_csv": attr.label(allow_single_file = True, doc = "esp32: the partition table CSV (e.g. tools/partitions/default.csv)."),
         "eboot": attr.label(allow_single_file = True, doc = "esp8266: the core's bootloaders/eboot/eboot.elf, placed at 0x0."),
