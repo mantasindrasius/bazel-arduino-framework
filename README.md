@@ -100,6 +100,14 @@ prefix per line), `--log <file>` (append the output too) and `--reset`. It opens
 asserting DTR/RTS, so attaching does not reset an ESP32 board; `--reset` pulses EN through RTS
 the way esptool does. `<name>_upload_monitor` takes `--port`, `--baud` (the upload speed) and
 `--monitor-baud`. `arduino_project(monitor_baud = ...)` sets the default monitor speed.
+
+A board whose USB is the chip's own CDC port (ESP32-S2 / S3, e.g. a Lolin S2 Mini) cannot be reset
+by esptool through DTR/RTS. `arduino_project(upload_touch_1200bps = True)` (or
+`touch_1200bps = True` on `arduino_upload` / `arduino_upload_monitor`) first touches `--port` at
+1200 baud, which makes an Arduino sketch reboot into the ROM bootloader, waits up to 10 s for the
+upload port (the same device name, or the single new `/dev/cu.usbmodem*` / `/dev/ttyACM*`) and runs
+esptool there with `--before no-reset`. The first flash of a board that runs no Arduino sketch
+still needs BOOT + RST by hand.
 (`image_format = "esp"` only, like `_upload`.)
 
 ## Hermeticity

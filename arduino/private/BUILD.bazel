@@ -1,3 +1,5 @@
+load("@rules_go//go:def.bzl", "go_test")
+
 # --- n3: the esptool binary for the exec platform (used with cfg = "exec") ---------------------
 config_setting(
     name = "exec_linux_x86_64",
@@ -34,4 +36,16 @@ alias(
         no_match_error = "esptool v5.7.0 has no archive declared for this exec platform (linux-x86_64, macos-aarch64, macos-x86_64)",
     ),
     visibility = ["//arduino:__subpackages__"],
+)
+
+# --- the 1200-bps-touch upload runner (touch_1200bps = True) -------------------------------------
+exports_files(
+    ["touch_upload.sh"],
+    visibility = ["//arduino:__subpackages__"],
+)
+
+go_test(
+    name = "touch_upload_test",
+    srcs = ["touch_upload_test.go"],
+    data = ["touch_upload.sh"],
 )

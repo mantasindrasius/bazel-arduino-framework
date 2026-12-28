@@ -332,6 +332,21 @@ archive:
   `bazel run :<name> -- --port <device> [--baud <n>]` flashes the image over
   serial with the hermetic esptool, passing `--chip <chip>` (`offset` is 0x0
   for a merged esp32 / esp32s3 image or an esp8266 image). Extra arguments go to esptool.
+  **`touch_1200bps = True`** (default `False`) is for a native-USB board — an
+  ESP32-S2 such as the Lolin S2 Mini, or any board whose USB is the chip's own
+  CDC port — that esptool cannot reset through DTR/RTS. The launcher then
+  (1) opens `--port` at 1200 baud with DTR low and closes it (the arduino-esp32
+  CDC code reboots into the ROM bootloader on that line coding; the Go tool
+  `//arduino/monitor/cmd/arduino_touch`, `touch 1200 bps on <port>`), (2) waits
+  up to 10 s for the port to vanish and an upload port to appear — the same path
+  when it comes back, else the single new `/dev/cu.usbmodem*` (macOS) or
+  `/dev/ttyACM*` (Linux) device; none, or several, is an error — and
+  (3) runs esptool on that port with `--before no-reset` (`upload port <port>`),
+  keeping the default `--after hard-reset`. `--port` is required. Use it only
+  where the board's boards.txt has `upload.use_1200bps_touch=true`. The
+  **first** flash of a board that runs no Arduino sketch (a blank or foreign
+  firmware) still needs the manual BOOT + RST sequence, because there is no
+  sketch to react to the touch.
 - `arduino_ota(name, firmware)` — `bazel run :<name> -- --host <ip>
   [--port 3232] [--password <p>]` uploads the app image over the network
   (espota protocol; the client is the Go tool `//arduino/ota/cmd/arduino_ota`,
@@ -351,7 +366,10 @@ archive:
   [--monitor-baud <n>]` runs the upload exactly as `arduino_upload` does
   (same esptool, chip, offset; `--baud` is the upload speed), then starts the
   monitor on the same `--port`, waiting up to 10 s for a port that
-  re-enumerates after the flash (native USB).
+  re-enumerates after the flash (native USB). `touch_1200bps = True` works as
+  for `arduino_upload`; the monitor then waits for the application's port to
+  come back after esptool's reset, which can have another name than the
+  bootloader's.
 - `arduino_objcopy_image(name, binary, format = "bin", objcopy)` — converts a
   sketch ELF into a plain image with the **target toolchain's own objcopy**
   (never a host objcopy): `format = "bin"` is `objcopy -O binary` (a raw
@@ -365,7 +383,7 @@ archive:
   rule spells the label, `arduino_project` wires it.
 - `arduino_project(name, srcs, target, core, chip = "esp32", deps, copts,
   ld_scripts, bootloader, partitions_csv, boot_app0, eboot, flash_mode,
-  flash_freq, flash_size, image_format = "esp", monitor_baud = 115200, …)` — a sketch as one thin
+  flash_freq, flash_size, image_format = "esp", monitor_baud = 115200, upload_touch_1200bps = False, …)` — a sketch as one thin
   target. It expands to plain, individually usable targets:
   - `<name>_sketch`: `cc_binary` of the non-`.ino` entries of `srcs`
     (`.ino` entries go through `arduino_sketch`, see
@@ -718,6 +736,12 @@ exercised — Renode has no USB device model.
   `arduino_project` creates `<name>`, `<name>_elf`, `<name>_app`,
   `<name>_upload`, `<name>_ota`, `<name>_monitor`, `<name>_upload_monitor`, and
   the upload/OTA/monitor launchers are executable.
+- ✅ **Completed**: the 1200-bps touch — `//arduino/monitor:monitor_test` (the
+  upload-port selection: same name back, a new name, none, two candidates),
+  `//arduino/private:touch_upload_test` (the runner with a fake touch tool and a
+  fake esptool: `--before no-reset`, the chosen port, no esptool after a failed
+  touch), `examples/arduino_esp32s3//:touch_launchers_test`. Not yet exercised
+  on a real board.
 - ✅ **Completed**: `//arduino/monitor:monitor_test` — the line framing,
   timestamps, log, stdin forwarding, reset sequence and (over a pty) the real
   termios port; `examples/arduino_esp32s3//:monitor_launchers_test` — the

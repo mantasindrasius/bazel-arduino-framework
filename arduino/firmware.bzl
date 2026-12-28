@@ -357,23 +357,41 @@ def _launcher(ctx, command_line):
     )
     return out
 
+def _touch_upload_command(ctx, esptool, firmware):
+    """The runner command of a `touch_1200bps` upload, up to (not including) the esptool options.
+
+    `touch_upload.sh` touches the `--port` at 1200 bps, takes the upload port the touch tool
+    reports and runs esptool on it with `--before no-reset`.
+    """
+    return "sh \"%s\" \"%s\" \"%s\" \"%s\" \"%s\" \"%s\"" % (
+        ctx.file._touch_runner.short_path,
+        ctx.executable._touch.short_path,
+        esptool.short_path,
+        ctx.attr.chip,
+        ctx.attr.offset,
+        firmware.short_path,
+    )
+
 def _arduino_upload_impl(ctx):
     firmware = _single_file(ctx, "firmware")
     esptool = ctx.executable._esptool
-    launcher = _launcher(
-        ctx,
-        "exec \"%s\" --chip \"%s\" \"$@\" write-flash \"%s\" \"%s\"" % (
+    files = [esptool, firmware]
+    if ctx.attr.touch_1200bps:
+        command_line = "exec %s \"$@\"" % _touch_upload_command(ctx, esptool, firmware)
+        files.extend([ctx.executable._touch, ctx.file._touch_runner])
+    else:
+        command_line = "exec \"%s\" --chip \"%s\" \"$@\" write-flash \"%s\" \"%s\"" % (
             esptool.short_path,
             ctx.attr.chip,
             ctx.attr.offset,
             firmware.short_path,
-        ),
-    )
+        )
+    launcher = _launcher(ctx, command_line)
     return [
         DefaultInfo(
             files = depset([launcher]),
             executable = launcher,
-            runfiles = ctx.runfiles(files = [esptool, firmware]),
+            runfiles = ctx.runfiles(files = files),
         ),
     ]
 
@@ -383,12 +401,20 @@ arduino_upload = rule(
     doc = """`bazel run :<name> -- --port <device> [--baud <n>]` flashes `firmware` over serial with esptool.
 
 The extra arguments go to esptool, before its `write-flash` command: the image is flashed at
-`offset` (0x0 for a merged esp32 image or an esp8266 image).""",
+`offset` (0x0 for a merged esp32 image or an esp8266 image).
+
+With `touch_1200bps = True` (a native-USB board such as the ESP32-S2 Lolin S2 Mini, which esptool
+cannot reset through DTR/RTS) the launcher first touches `--port` at 1200 bps so the board reboots
+into its ROM bootloader, waits up to 10 s for the upload port (the same name, or the single new
+`/dev/cu.usbmodem*` / `/dev/ttyACM*` device) and runs esptool on it with `--before no-reset`.""",
     attrs = {
         "firmware": attr.label(mandatory = True, allow_single_file = [".bin"]),
         "chip": attr.string(default = "esp32", values = CHIPS),
         "offset": attr.string(default = "0x0", doc = "0x0 for a merged esp32 image or an esp8266 image."),
+        "touch_1200bps": attr.bool(default = False, doc = "Touch the port at 1200 bps before esptool, for a native-USB board that esptool cannot reset (see above)."),
         "_esptool": attr.label(default = "//arduino/private:esptool", executable = True, cfg = "exec", allow_single_file = True),
+        "_touch": attr.label(default = "//arduino/monitor/cmd/arduino_touch", executable = True, cfg = "exec"),
+        "_touch_runner": attr.label(default = "//arduino/private:touch_upload.sh", allow_single_file = True),
     },
 )
 
@@ -454,6 +480,17 @@ def _arduino_upload_monitor_impl(ctx):
     # The upload is `<name>_upload`'s command (esptool, chip, offset, image); `--port` and `--baud`
     # go to it and the monitor gets the same `--port`. A port that re-enumerates after the flash
     # (native USB) is waited for.
+    files = [esptool, monitor, firmware]
+    if ctx.attr.touch_1200bps:
+        upload_line = "%s --port \"$port\" ${baud:+--baud \"$baud\"}" % _touch_upload_command(ctx, esptool, firmware)
+        files.extend([ctx.executable._touch, ctx.file._touch_runner])
+    else:
+        upload_line = "\"%s\" --chip \"%s\" --port \"$port\" ${baud:+--baud \"$baud\"} write-flash \"%s\" \"%s\"" % (
+            esptool.short_path,
+            ctx.attr.chip,
+            ctx.attr.offset,
+            firmware.short_path,
+        )
     script = "\n".join([
         "usage() { echo \"usage: bazel run %s -- --port <device> [--baud <upload baud>] [--monitor-baud <n>]\" >&2; exit 2; }" % ctx.label,
         "port=",
@@ -472,12 +509,7 @@ def _arduino_upload_monitor_impl(ctx):
         "  esac",
         "done",
         "[ -n \"$port\" ] || usage",
-        "\"%s\" --chip \"%s\" --port \"$port\" ${baud:+--baud \"$baud\"} write-flash \"%s\" \"%s\"" % (
-            esptool.short_path,
-            ctx.attr.chip,
-            ctx.attr.offset,
-            firmware.short_path,
-        ),
+        upload_line,
         "exec \"%s\" --port \"$port\" --baud \"$monitor_baud\" --wait 10s" % monitor.short_path,
     ])
     launcher = _launcher(ctx, script)
@@ -485,7 +517,7 @@ def _arduino_upload_monitor_impl(ctx):
         DefaultInfo(
             files = depset([launcher]),
             executable = launcher,
-            runfiles = ctx.runfiles(files = [esptool, monitor, firmware]),
+            runfiles = ctx.runfiles(files = files),
         ),
     ]
 
@@ -502,7 +534,10 @@ application's first output without asserting DTR/RTS itself.""",
         "chip": attr.string(default = "esp32", values = CHIPS),
         "offset": attr.string(default = "0x0", doc = "0x0 for a merged esp32 image or an esp8266 image."),
         "monitor_baud": attr.int(default = 115200, doc = "The default monitor baud rate; `--monitor-baud` overrides it."),
+        "touch_1200bps": attr.bool(default = False, doc = "Touch the port at 1200 bps and upload on the port that comes back, as `arduino_upload(touch_1200bps = True)` does. The monitor then waits for the application's port."),
         "_esptool": attr.label(default = "//arduino/private:esptool", executable = True, cfg = "exec", allow_single_file = True),
+        "_touch": attr.label(default = "//arduino/monitor/cmd/arduino_touch", executable = True, cfg = "exec"),
+        "_touch_runner": attr.label(default = "//arduino/private:touch_upload.sh", allow_single_file = True),
         "_monitor": attr.label(default = "//arduino/monitor/cmd/arduino_monitor", executable = True, cfg = "exec"),
     },
 )
@@ -543,6 +578,7 @@ def arduino_project(
         flash_size = "4MB",
         image_format = "esp",
         monitor_baud = 115200,
+        upload_touch_1200bps = False,
         **kwargs):
     """A sketch as one thin target: expands to plain, individually usable targets.
 
@@ -555,6 +591,9 @@ def arduino_project(
     - `<name>_ota`: arduino_ota of `<name>_app` (bazel run, network)
     - `<name>_monitor`: arduino_monitor, a serial monitor at `monitor_baud` (bazel run)
     - `<name>_upload_monitor`: arduino_upload_monitor, `<name>_upload` then the monitor on the same port
+
+    `upload_touch_1200bps = True` makes `_upload` and `_upload_monitor` touch the port at 1200 bps
+    before esptool (a native-USB board such as the ESP32-S2 Lolin S2 Mini); see `arduino_upload`.
 
     The `_app`/`_upload`/`_ota`/`_monitor`/`_upload_monitor` targets exist only for `image_format = "esp"`.
 
@@ -645,6 +684,7 @@ def arduino_project(
             name = name + "_upload",
             firmware = ":" + name,
             chip = chip,
+            touch_1200bps = upload_touch_1200bps,
             visibility = visibility,
         )
         arduino_ota(
@@ -662,6 +702,7 @@ def arduino_project(
             firmware = ":" + name,
             chip = chip,
             monitor_baud = monitor_baud,
+            touch_1200bps = upload_touch_1200bps,
             visibility = visibility,
         )
         return

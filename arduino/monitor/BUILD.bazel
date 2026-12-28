@@ -10,6 +10,7 @@ go_library(
         "serial_linux.go",
         "serial_other.go",
         "serial_unix.go",
+        "touch.go",
     ],
     importpath = "github.com/mantasindrasius/bazel-arduino-framework/arduino/monitor",
     visibility = ["//arduino:__subpackages__"],
@@ -22,6 +23,7 @@ go_test(
         "pty_darwin_test.go",
         "pty_linux_test.go",
         "serial_test.go",
+        "touch_test.go",
     ],
     embed = [":monitor"],
 )
