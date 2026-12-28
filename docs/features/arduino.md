@@ -311,10 +311,10 @@ archive:
   flash_size = "4MB", merge = True)` — turns a sketch ELF
   (`binary`, e.g. a `cc_target_binary`) into the flashable image
   `<name>.bin`:
-  - **esp32** / **esp32s3** (the `chip`; any other value is rejected by the
+  - **esp32** / **esp32s2** / **esp32s3** (the `chip`; any other value is rejected by the
     attr): `esptool elf2image --chip <chip>` writes the app image, then
     `esptool merge-bin --chip <chip>` assembles the flash image — the
-    bootloader at 0x1000 on `esp32` and at 0x0 on `esp32s3`, the partition table built from `partitions_csv` by the Go
+    bootloader at 0x1000 on `esp32` and `esp32s2` and at 0x0 on `esp32s3`, the partition table built from `partitions_csv` by the Go
     `gen_esp32part` at 0x8000, `boot_app0` at 0xe000 and the app at 0x10000.
     `merge = False` yields the app image alone (what OTA sends).
   - **bootloader**: a 1.x core ships it already converted (a `.bin`, passed
@@ -331,7 +331,7 @@ archive:
 - `arduino_upload(name, firmware, chip = "esp32", offset = "0x0")` —
   `bazel run :<name> -- --port <device> [--baud <n>]` flashes the image over
   serial with the hermetic esptool, passing `--chip <chip>` (`offset` is 0x0
-  for a merged esp32 / esp32s3 image or an esp8266 image). Extra arguments go to esptool.
+  for a merged esp32 / esp32s2 / esp32s3 image or an esp8266 image). Extra arguments go to esptool.
   **`touch_1200bps = True`** (default `False`) is for a native-USB board — an
   ESP32-S2 such as the Lolin S2 Mini, or any board whose USB is the chip's own
   CDC port — that esptool cannot reset through DTR/RTS. The launcher then
@@ -493,6 +493,22 @@ bootloader image, merge, upload), and the toolchain is Espressif's
 `board_gen --board heltec_wifi_lora_32_V3 --cc-target esp32s3` wrote its
 checked-in `core.BUILD`, the flash parameters are the board's (`dio`, `80m`,
 `8MB`, `default_8MB.csv`) and the bootloader is `bootloader_qio_80m.elf`.
+
+An ESP32-S2 board (the Lolin S2 Mini) uses `chip = "esp32s2"`: the bootloader
+sits at 0x1000 of the merged image (like a classic ESP32), `--chip esp32s2`
+goes to every esptool call, and the toolchain is Espressif's
+`xtensa-esp32s2-elf`. See [`examples/arduino_esp32s2`](../../examples/arduino_esp32s2):
+`board_gen --board lolin_s2_mini --cc-target esp32s2` wrote its checked-in
+`core.BUILD`, the flash parameters are the board's (`dio`, `80m`, `4MB`,
+`default.csv`) and the bootloader is `bootloader_qio_80m.elf`.
+
+The S2 has native USB (CDC) and no USB-serial chip, so esptool cannot reset it
+through DTR/RTS. The example therefore sets `upload_touch_1200bps = True`: the
+`_upload` and `_upload_monitor` launchers touch the port at 1200 bps so the
+running sketch reboots into the ROM download mode, then flash on the port that
+comes back (`--before no-reset`, see `arduino_upload`). The first flash of a
+blank board still needs the manual sequence: hold BOOT (GPIO0), tap RST, and the
+board shows up as `/dev/cu.usbmodem*`.
 
 The same shape works on arduino-esp32 2.0.14, whose 2.x layout keeps its
 flags inline in `platform.txt` (`.esp32` chip keys) and ships its bootloader
@@ -881,7 +897,7 @@ exercised — Renode has no USB device model.
   `arduino_library_layout`
   (`docs/todo/2026-11-29-boardgen-bundled-library-hpp-headers.md`).
 - Real flashing (a physical board) is not tested in CI.
-- The 2.x support is ESP32 only (not S2/S3/C3 — those chips have their own
+- The 2.x support covers the ESP32, ESP32-S2 and ESP32-S3 (not C3 — that chips have their own
   toolchains and memory-type handling).
 - The ESP8266 support is `nodemcuv2`-style boards only (one variant, one
   flash-size menu option tested).

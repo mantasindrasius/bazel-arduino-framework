@@ -16,7 +16,7 @@ and the module generates rule-based toolchains
 This module builds the Arduino layer on top of them — see
 [`docs/features/arduino.md`](docs/features/arduino.md) for the full
 feature documentation and [`examples/`](examples/) for worked examples
-(ESP32 1.x and 2.x, ESP32-S3, ESP8266, STM32, nRF52, and a RadioLib library sketch).
+(ESP32 1.x and 2.x, ESP32-S2, ESP32-S3, ESP8266, STM32, nRF52, and a RadioLib library sketch).
 
 ## Quick start
 
