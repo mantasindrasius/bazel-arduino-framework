@@ -89,8 +89,18 @@ arduino_project(
 
 ```sh
 bazel build //:blink          # the flashable image
-bazel run //:blink_upload     # the serial upload, hermetic esptool
+bazel run //:blink_upload -- --port /dev/ttyUSB0          # the serial upload, hermetic esptool
+bazel run //:blink_monitor -- --port /dev/ttyUSB0         # the serial monitor
+bazel run //:blink_upload_monitor -- --port /dev/ttyUSB0  # upload, then monitor the same port
 ```
+
+The monitor (`<name>_monitor`, a pure-Go tool) prints what the board sends, forwards the lines you
+type, and takes `--baud` (default `monitor_baud`, 115200), `--timestamps` (an `HH:MM:SS.mmm`
+prefix per line), `--log <file>` (append the output too) and `--reset`. It opens the port without
+asserting DTR/RTS, so attaching does not reset an ESP32 board; `--reset` pulses EN through RTS
+the way esptool does. `<name>_upload_monitor` takes `--port`, `--baud` (the upload speed) and
+`--monitor-baud`. `arduino_project(monitor_baud = ...)` sets the default monitor speed.
+(`image_format = "esp"` only, like `_upload`.)
 
 ## Hermeticity
 

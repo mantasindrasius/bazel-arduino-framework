@@ -10,7 +10,7 @@ exports_files([
 ])
 
 # The ESP32 sketch: RadioLib through arduino_library, linked with the 2.0.14 core (n3's
-# arduino_project expands to :sketch (.bin), :sketch_elf, :sketch_upload, :sketch_ota).
+# arduino_project expands to :sketch (.bin), :sketch_elf, :sketch_upload, :sketch_ota, :sketch_monitor, :sketch_upload_monitor).
 # The flash parameters are the esp32 board's defaults (menus FlashMode=qio, FlashFreq=80,
 # FlashSize=4M); the bootloader is the matching prebuilt ELF, which arduino_firmware converts
 # with esptool elf2image like the core's own prebuild hook does.
