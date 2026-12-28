@@ -2,6 +2,7 @@ load("@rules_go//go:def.bzl", "go_binary")
 
 go_binary(
     name = "prelink",
+    pure = "on",
     srcs = ["main.go"],
     visibility = ["//arduino:__subpackages__"],
     deps = ["//arduino/prelink"],
