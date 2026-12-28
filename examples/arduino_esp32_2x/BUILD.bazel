@@ -5,7 +5,7 @@ CHECKS = "@bazel_cc_hermetic//tests/checks"
 
 exports_files(["core.BUILD"])
 
-# One thin target: expands to :sketch (.bin), :sketch_elf, :sketch_upload, :sketch_ota (n3).
+# One thin target: expands to :sketch (.bin), :sketch_elf, :sketch_upload, :sketch_ota, :sketch_monitor, :sketch_upload_monitor (n3).
 # The flash parameters are the esp32 board's defaults (menus FlashMode=qio, FlashFreq=80,
 # FlashSize=4M); the bootloader is the matching prebuilt ELF, which arduino_firmware converts
 # with esptool elf2image like the core's own prebuild hook does.

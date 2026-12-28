@@ -23,6 +23,22 @@ arduino_project(
     target = "esp32s3",
 )
 
+# arduino_project also made the serial monitor targets: :sketch_monitor and :sketch_upload_monitor
+# (next to :sketch_upload and :sketch_ota). They need a board, so the test only runs them without
+# --port, where they print their usage and exit 2.
+sh_test(
+    name = "monitor_launchers_test",
+    srcs = ["tests/monitor_launchers.sh"],
+    args = [
+        "$(rootpath :sketch_monitor)",
+        "$(rootpath :sketch_upload_monitor)",
+    ],
+    data = [
+        ":sketch_monitor",
+        ":sketch_upload_monitor",
+    ],
+)
+
 # Xtensa (EM_XTENSA = 94).
 sh_test(
     name = "sketch_elf_machine_test",

@@ -2,10 +2,12 @@
 
 Re-exported from //arduino:defs.bzl with:
 
-    load("//arduino:firmware.bzl", _arduino_firmware = "arduino_firmware", _arduino_ota = "arduino_ota", _arduino_project = "arduino_project", _arduino_upload = "arduino_upload")
+    load("//arduino:firmware.bzl", _arduino_firmware = "arduino_firmware", _arduino_monitor = "arduino_monitor", _arduino_ota = "arduino_ota", _arduino_project = "arduino_project", _arduino_upload = "arduino_upload", _arduino_upload_monitor = "arduino_upload_monitor")
     arduino_firmware = _arduino_firmware
     arduino_upload = _arduino_upload
     arduino_ota = _arduino_ota
+    arduino_monitor = _arduino_monitor
+    arduino_upload_monitor = _arduino_upload_monitor
     arduino_project = _arduino_project
 """
 
@@ -415,6 +417,96 @@ arduino_ota = rule(
     },
 )
 
+def _arduino_monitor_impl(ctx):
+    monitor = ctx.executable._monitor
+    launcher = _launcher(
+        ctx,
+        # The baud rate comes first: a `--baud` on the command line overrides it.
+        "exec \"%s\" --baud \"%d\" \"$@\"" % (monitor.short_path, ctx.attr.baud),
+    )
+    return [
+        DefaultInfo(
+            files = depset([launcher]),
+            executable = launcher,
+            runfiles = ctx.runfiles(files = [monitor]),
+        ),
+    ]
+
+arduino_monitor = rule(
+    implementation = _arduino_monitor_impl,
+    executable = True,
+    doc = """`bazel run :<name> -- --port <device> [--baud <n>] [--timestamps] [--log <file>] [--reset]` is a serial monitor.
+
+It copies the device output to stdout and forwards stdin lines to the device (Go tool
+`//arduino/monitor/cmd/arduino_monitor`, pure Go). The port is opened without asserting DTR/RTS, so
+the board is not reset; `--reset` resets it on purpose.""",
+    attrs = {
+        "baud": attr.int(default = 115200, doc = "The default baud rate; `--baud` on the command line overrides it."),
+        "_monitor": attr.label(default = "//arduino/monitor/cmd/arduino_monitor", executable = True, cfg = "exec"),
+    },
+)
+
+def _arduino_upload_monitor_impl(ctx):
+    firmware = _single_file(ctx, "firmware")
+    esptool = ctx.executable._esptool
+    monitor = ctx.executable._monitor
+
+    # The upload is `<name>_upload`'s command (esptool, chip, offset, image); `--port` and `--baud`
+    # go to it and the monitor gets the same `--port`. A port that re-enumerates after the flash
+    # (native USB) is waited for.
+    script = "\n".join([
+        "usage() { echo \"usage: bazel run %s -- --port <device> [--baud <upload baud>] [--monitor-baud <n>]\" >&2; exit 2; }" % ctx.label,
+        "port=",
+        "baud=",
+        "monitor_baud=\"%d\"" % ctx.attr.monitor_baud,
+        "while [ $# -gt 0 ]; do",
+        "  case \"$1\" in",
+        "    --port|--baud|--monitor-baud) [ $# -ge 2 ] || usage; value=\"$2\"; opt=\"$1\"; shift 2 ;;",
+        "    --port=*|--baud=*|--monitor-baud=*) opt=\"${1%%=*}\"; value=\"${1#*=}\"; shift ;;",
+        "    *) usage ;;",
+        "  esac",
+        "  case \"$opt\" in",
+        "    --port) port=\"$value\" ;;",
+        "    --baud) baud=\"$value\" ;;",
+        "    --monitor-baud) monitor_baud=\"$value\" ;;",
+        "  esac",
+        "done",
+        "[ -n \"$port\" ] || usage",
+        "\"%s\" --chip \"%s\" --port \"$port\" ${baud:+--baud \"$baud\"} write-flash \"%s\" \"%s\"" % (
+            esptool.short_path,
+            ctx.attr.chip,
+            ctx.attr.offset,
+            firmware.short_path,
+        ),
+        "exec \"%s\" --port \"$port\" --baud \"$monitor_baud\" --wait 10s" % monitor.short_path,
+    ])
+    launcher = _launcher(ctx, script)
+    return [
+        DefaultInfo(
+            files = depset([launcher]),
+            executable = launcher,
+            runfiles = ctx.runfiles(files = [esptool, monitor, firmware]),
+        ),
+    ]
+
+arduino_upload_monitor = rule(
+    implementation = _arduino_upload_monitor_impl,
+    executable = True,
+    doc = """`bazel run :<name> -- --port <device> [--baud <n>] [--monitor-baud <n>]` flashes `firmware` as `<name>_upload` does, then monitors the same port.
+
+`--baud` is the upload speed (esptool's `--baud`) and `--monitor-baud` the monitor's (default
+`monitor_baud`). esptool resets the board when it is done, so the monitor starts on the new
+application's first output without asserting DTR/RTS itself.""",
+    attrs = {
+        "firmware": attr.label(mandatory = True, allow_single_file = [".bin"]),
+        "chip": attr.string(default = "esp32", values = CHIPS),
+        "offset": attr.string(default = "0x0", doc = "0x0 for a merged esp32 image or an esp8266 image."),
+        "monitor_baud": attr.int(default = 115200, doc = "The default monitor baud rate; `--monitor-baud` overrides it."),
+        "_esptool": attr.label(default = "//arduino/private:esptool", executable = True, cfg = "exec", allow_single_file = True),
+        "_monitor": attr.label(default = "//arduino/monitor/cmd/arduino_monitor", executable = True, cfg = "exec"),
+    },
+)
+
 def _core_ld_scripts(core):
     """The linker-scripts filegroup that belongs to `core`'s repo and package.
 
@@ -450,6 +542,7 @@ def arduino_project(
         flash_freq = "40m",
         flash_size = "4MB",
         image_format = "esp",
+        monitor_baud = 115200,
         **kwargs):
     """A sketch as one thin target: expands to plain, individually usable targets.
 
@@ -460,8 +553,10 @@ def arduino_project(
     - `<name>_app`: arduino_firmware(merge = False) — the app image alone
     - `<name>_upload`: arduino_upload of `<name>` (bazel run, serial)
     - `<name>_ota`: arduino_ota of `<name>_app` (bazel run, network)
+    - `<name>_monitor`: arduino_monitor, a serial monitor at `monitor_baud` (bazel run)
+    - `<name>_upload_monitor`: arduino_upload_monitor, `<name>_upload` then the monitor on the same port
 
-    The `_app`/`_upload`/`_ota` targets exist only for `image_format = "esp"`.
+    The `_app`/`_upload`/`_ota`/`_monitor`/`_upload_monitor` targets exist only for `image_format = "esp"`.
 
     The other keyword arguments go to the sketch's cc_binary (`tags` and `visibility` excepted:
     the sketch is tagged `manual` so a plain `//...` build never links it in the host
@@ -469,7 +564,7 @@ def arduino_project(
     `_core_ld_scripts`. `image_format` picks the image targets: `esp` (the esptool images
     above, the default), `bin` / `hex` (`<name>` is objcopy output from the target's own
     toolchain — a raw flash image for `bin`, an Intel HEX image for `hex`; no `_app`,
-    `_upload` or `_ota` targets), or `none` (only `_sketch` and `_elf`). `eboot` is the esp8266 bootloader (the core's
+    `_upload`, `_ota` or monitor targets), or `none` (only `_sketch` and `_elf`). `eboot` is the esp8266 bootloader (the core's
     bootloaders/eboot/eboot.elf), the esp32 rules ignore it.
     """
     if image_format not in ("esp", "bin", "hex", "none"):
@@ -555,6 +650,18 @@ def arduino_project(
         arduino_ota(
             name = name + "_ota",
             firmware = ":" + name + "_app",
+            visibility = visibility,
+        )
+        arduino_monitor(
+            name = name + "_monitor",
+            baud = monitor_baud,
+            visibility = visibility,
+        )
+        arduino_upload_monitor(
+            name = name + "_upload_monitor",
+            firmware = ":" + name,
+            chip = chip,
+            monitor_baud = monitor_baud,
             visibility = visibility,
         )
         return

@@ -142,7 +142,8 @@ sh_test(
 # --- n3: the sketch as one thin arduino_project, and checks of what it expands to -----------------
 
 # Expands to :blink_fw_sketch, :blink_fw_elf (cc_target_binary, target "esp32"), :blink_fw (merged
-# image), :blink_fw_app (app image), :blink_fw_upload and :blink_fw_ota (bazel run).
+# image), :blink_fw_app (app image), :blink_fw_upload, :blink_fw_ota, :blink_fw_monitor and
+# :blink_fw_upload_monitor (bazel run).
 arduino_project(
     name = "blink_fw",
     srcs = ["src/blink.cpp"],
@@ -183,7 +184,7 @@ sh_test(
     ],
 )
 
-# arduino_project made all its targets; the upload and OTA launchers are executable.
+# arduino_project made all its targets; the upload, OTA and monitor launchers are executable.
 sh_test(
     name = "project_targets_test",
     srcs = ["tests/project_targets.sh"],
@@ -193,12 +194,16 @@ sh_test(
         "$(rootpath :blink_fw_app)",
         "$(rootpath :blink_fw_upload)",
         "$(rootpath :blink_fw_ota)",
+        "$(rootpath :blink_fw_monitor)",
+        "$(rootpath :blink_fw_upload_monitor)",
     ],
     data = [
         ":blink_fw",
         ":blink_fw_app",
         ":blink_fw_elf",
+        ":blink_fw_monitor",
         ":blink_fw_ota",
         ":blink_fw_upload",
+        ":blink_fw_upload_monitor",
     ],
 )

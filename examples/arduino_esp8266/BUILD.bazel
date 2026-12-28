@@ -6,7 +6,7 @@ CHECKS = "@bazel_cc_hermetic//tests/checks"
 
 exports_files(["core.BUILD"])
 
-# One thin target: expands to :sketch (.bin), :sketch_elf, :sketch_upload, :sketch_ota (n3).
+# One thin target: expands to :sketch (.bin), :sketch_elf, :sketch_upload, :sketch_ota, :sketch_monitor, :sketch_upload_monitor (n3).
 # The flash parameters are the nodemcuv2 board's (dio, 40 MHz, the 4M2M flash-size menu);
 # eboot is the core's bootloader, placed at 0x0; the image is assembled from esptool's
 # elf2image outputs by the Go elf2bin tool (n3).

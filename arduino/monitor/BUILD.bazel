@@ -1,0 +1,27 @@
+load("@rules_go//go:def.bzl", "go_library", "go_test")
+
+# Pure Go (no cgo): the port setup is stdlib syscall termios, so the tool links under any
+# hermetic toolchain, including zig on macOS.
+go_library(
+    name = "monitor",
+    srcs = [
+        "monitor.go",
+        "serial_darwin.go",
+        "serial_linux.go",
+        "serial_other.go",
+        "serial_unix.go",
+    ],
+    importpath = "github.com/mantasindrasius/bazel-arduino-framework/arduino/monitor",
+    visibility = ["//arduino:__subpackages__"],
+)
+
+go_test(
+    name = "monitor_test",
+    srcs = [
+        "monitor_test.go",
+        "pty_darwin_test.go",
+        "pty_linux_test.go",
+        "serial_test.go",
+    ],
+    embed = [":monitor"],
+)

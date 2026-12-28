@@ -336,6 +336,22 @@ archive:
   [--port 3232] [--password <p>]` uploads the app image over the network
   (espota protocol; the client is the Go tool `//arduino/ota/cmd/arduino_ota`,
   not `espota.py` — no Python on any host).
+- `arduino_monitor(name, baud = 115200)` — `bazel run :<name> -- --port <device>
+  [--baud <n>] [--timestamps] [--log <file>] [--reset]` is a serial monitor
+  (the pure-Go tool `//arduino/monitor/cmd/arduino_monitor`: termios through
+  the stdlib `syscall`, no cgo, darwin and linux). It copies device output to
+  stdout (`--timestamps` prefixes each line with `HH:MM:SS.mmm`, `--log`
+  appends it to a file too), forwards stdin lines to the device, and exits on
+  SIGINT/SIGTERM or when the device goes away. The port is opened raw 8N1
+  **without asserting DTR/RTS**: on ESP32 boards those lines drive EN and IO0,
+  so a terminal that raises them resets the board on every attach. `--reset`
+  is the explicit reset (RTS pulses EN the way esptool's hard reset does).
+- `arduino_upload_monitor(name, firmware, chip = "esp32", offset = "0x0",
+  monitor_baud = 115200)` — `bazel run :<name> -- --port <device> [--baud <n>]
+  [--monitor-baud <n>]` runs the upload exactly as `arduino_upload` does
+  (same esptool, chip, offset; `--baud` is the upload speed), then starts the
+  monitor on the same `--port`, waiting up to 10 s for a port that
+  re-enumerates after the flash (native USB).
 - `arduino_objcopy_image(name, binary, format = "bin", objcopy)` — converts a
   sketch ELF into a plain image with the **target toolchain's own objcopy**
   (never a host objcopy): `format = "bin"` is `objcopy -O binary` (a raw
@@ -349,7 +365,7 @@ archive:
   rule spells the label, `arduino_project` wires it.
 - `arduino_project(name, srcs, target, core, chip = "esp32", deps, copts,
   ld_scripts, bootloader, partitions_csv, boot_app0, eboot, flash_mode,
-  flash_freq, flash_size, image_format = "esp", …)` — a sketch as one thin
+  flash_freq, flash_size, image_format = "esp", monitor_baud = 115200, …)` — a sketch as one thin
   target. It expands to plain, individually usable targets:
   - `<name>_sketch`: `cc_binary` of the non-`.ino` entries of `srcs`
     (`.ino` entries go through `arduino_sketch`, see
@@ -362,10 +378,13 @@ archive:
   - `<name>_app`: `arduino_firmware(merge = False)` — the app image alone
   - `<name>_upload`: `arduino_upload` of `<name>` (serial)
   - `<name>_ota`: `arduino_ota` of `<name>_app` (network)
+  - `<name>_monitor`: `arduino_monitor` at `monitor_baud` (serial)
+  - `<name>_upload_monitor`: `arduino_upload_monitor` of `<name>` (upload,
+    then monitor)
 
   `image_format` picks the image targets: `"esp"` (the esptool images
   above, the default — today's behaviour, and the only format with
-  `_app`/`_upload`/`_ota` targets), `"bin"` / `"hex"` (objcopy output from
+  `_app`/`_upload`/`_ota`/`_monitor`/`_upload_monitor` targets), `"bin"` / `"hex"` (objcopy output from
   the target's own toolchain; no `_app`, `_upload` or `_ota` targets —
   serial upload of a raw image is out of scope), or `"none"` (only
   `_sketch` and `_elf`). An `image_format` that needs an objcopy on a
@@ -440,6 +459,8 @@ arduino_project(
 # bazel build :blink            → the flashable image blink.bin (merged, at 0x0)
 # bazel run :blink_upload -- --port /dev/ttyUSB0
 # bazel run :blink_ota -- --host 192.168.1.42
+# bazel run :blink_monitor -- --port /dev/ttyUSB0 --timestamps
+# bazel run :blink_upload_monitor -- --port /dev/ttyUSB0
 ```
 
 A worked example lives in [`examples/arduino_esp32`](../../examples/arduino_esp32):
@@ -695,7 +716,12 @@ exercised — Renode has no USB device model.
   `boot_app0` (0xe000, byte-for-byte the core's file) and app (0x10000).
 - ✅ **Completed**: `examples/arduino_esp32//:project_targets_test` —
   `arduino_project` creates `<name>`, `<name>_elf`, `<name>_app`,
-  `<name>_upload`, `<name>_ota`, and the upload/OTA launchers are executable.
+  `<name>_upload`, `<name>_ota`, `<name>_monitor`, `<name>_upload_monitor`, and
+  the upload/OTA/monitor launchers are executable.
+- ✅ **Completed**: `//arduino/monitor:monitor_test` — the line framing,
+  timestamps, log, stdin forwarding, reset sequence and (over a pty) the real
+  termios port; `examples/arduino_esp32s3//:monitor_launchers_test` — the
+  monitor launchers check their arguments.
 - ✅ **Completed**: the `multi_toolchain` example of
   [bazel_cc_hermetic](https://github.com/mantasindrasius/bazel-cc-hermetic)
   (`shared_esp32_elf_test` / `shared_esp32_links_shared_test` /
